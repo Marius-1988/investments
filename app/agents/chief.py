@@ -24,6 +24,7 @@ class DayStats:
     start_equity: float
     peak_equity: float
     realized: float = 0.0
+    gross_total: float = 0.0
     daily_fees: float = 0.0
     trades: int = 0
     wins: int = 0
@@ -35,6 +36,7 @@ class DayStats:
     halted_reason: Optional[str] = None
     profit_locked: bool = False
     positive_day_protected: bool = False
+    dynamic_profit_floor_pct: float = 0.0
     symbol_cooldown: Dict[str, int] = field(default_factory=dict)   # símbolo -> minuto hasta el que no se re-entra
 
 
@@ -164,6 +166,59 @@ class ChiefMarketAnalyst(Agent):
             self.log(f"Régimen de mercado: {prev} → {regime.value}. {reason}", lvl)
         return self.mood
 
+    # ------------------------------------------------------------------ eficiencia viva costos vs ganancia
+    def live_cost_efficiency(self) -> dict:
+        """Evalúa en vivo la relación ganancia bruta promedio vs costos por operación.
+        - Si la ganancia supera holgadamente a los costos => ESTIMULADO (opera fluido sin techo rígido).
+        - Si hay desgaste por costos => AJUSTADO (NO frena el día; sube exigencia de margen y confianza).
+        """
+        r, d = self.settings.risk, self.day
+        min_t = getattr(r, "cost_efficiency_min_trades", 3)
+        base_ratio = r.min_reward_cost_ratio
+        trades = d.trades
+        avg_gross = (d.gross_total / trades) if trades else 0.0
+        avg_fee = (d.daily_fees / trades) if trades else 0.0
+        avg_net = (d.realized / trades) if trades else 0.0
+        gross_to_fee = (d.gross_total / d.daily_fees) if d.daily_fees > 0 else None
+
+        if trades < min_t or gross_to_fee is None:
+            status = "WARMUP"
+            req_ratio = base_ratio
+            conf_delta = 0.0
+            size_mult = 1.0
+            note = f"Base inicial ({trades}/{min_t} ops para calibración viva)"
+        elif d.realized > 0 and gross_to_fee >= 2.0:
+            status = "ESTIMULADO"
+            req_ratio = base_ratio
+            conf_delta = 0.0
+            size_mult = 1.0
+            note = f"Ganancia bruta {gross_to_fee:.1f}x costos: operatoria estimulada sin techo"
+        elif d.realized >= 0 or gross_to_fee >= 1.2:
+            status = "NORMAL"
+            req_ratio = base_ratio
+            conf_delta = 0.0
+            size_mult = 1.0
+            note = f"Eficiencia equilibrada ({gross_to_fee:.1f}x costos)"
+        else:
+            status = "AJUSTADO"
+            req_ratio = round(base_ratio * 1.50, 2)
+            conf_delta = 0.12
+            size_mult = 0.65
+            note = f"Desgaste por costos ({gross_to_fee:.1f}x): exige setups A+ (+{conf_delta:.2f} conf., {req_ratio:.1f}x margen) sin frenar el día"
+
+        return {
+            "status": status,
+            "trades": trades,
+            "avg_gross": round(avg_gross, 2),
+            "avg_fee": round(avg_fee, 2),
+            "avg_net": round(avg_net, 2),
+            "gross_to_fee": round(gross_to_fee, 2) if gross_to_fee is not None else None,
+            "req_cost_ratio": req_ratio,
+            "conf_delta": conf_delta,
+            "size_mult": size_mult,
+            "note": note,
+        }
+
     # ------------------------------------------------------------------ circuit breakers
     def risk_gate(self, equity: float) -> dict:
         r = self.settings.risk
@@ -171,6 +226,7 @@ class ChiefMarketAnalyst(Agent):
         d.peak_equity = max(d.peak_equity, equity)
         day_pnl = equity - d.start_equity
         day_pnl_pct = day_pnl / d.start_equity if d.start_equity else 0
+        peak_pnl_pct = (d.peak_equity - d.start_equity) / d.start_equity if d.start_equity else 0
         dd_pct = (d.peak_equity - equity) / d.peak_equity if d.peak_equity else 0
         is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
         halt, flatten, reasons = False, False, []
@@ -180,29 +236,49 @@ class ChiefMarketAnalyst(Agent):
         if dd_pct >= r.max_drawdown_pct:
             halt = flatten = True
             reasons.append(f"Drawdown intradiario {dd_pct:.2%} ≥ {r.max_drawdown_pct:.2%}")
-        if day_pnl_pct >= r.daily_profit_lock_pct and not d.profit_locked:
+        if r.daily_profit_lock_pct > 0 and day_pnl_pct >= r.daily_profit_lock_pct and not d.profit_locked:
             d.profit_locked = True
             self.log(f"Objetivo diario alcanzado (+{day_pnl_pct:.2%}). Se bloquean entradas y se protege la ganancia.", "success")
-        # Resguardo de día positivo (intradiario): si superamos +0.40% neto, protegemos piso +0.10%
-        trig = getattr(r, "positive_day_protect_trigger_pct", 0.004)
-        floor = getattr(r, "positive_day_floor_pct", 0.001)
-        if not is_long_term and day_pnl_pct >= trig and not d.positive_day_protected:
-            d.positive_day_protected = True
-            self.log(f"Resguardo de día positivo ACTIVO (+{day_pnl_pct:.2%}): se asegura piso mínimo +{floor:.2%} para cerrar el día en verde.", "success")
-        if not is_long_term and d.positive_day_protected and not d.profit_locked and day_pnl_pct <= floor:
+
+        # Piso móvil de ganancia (Trailing Profit Floor - SIN techo fijo de ganancia)
+        trig = getattr(r, "positive_day_protect_trigger_pct", 0.005)
+        base_floor = getattr(r, "positive_day_floor_pct", 0.0015)
+        keep_ratio = getattr(r, "trailing_profit_keep_ratio", 0.60)
+        if not is_long_term and day_pnl_pct >= trig:
+            new_floor = max(d.dynamic_profit_floor_pct, base_floor, peak_pnl_pct * keep_ratio)
+            if not d.positive_day_protected:
+                d.positive_day_protected = True
+                d.dynamic_profit_floor_pct = new_floor
+                self.log(
+                    f"Piso móvil de ganancia ACTIVO (+{day_pnl_pct:.2%}): protege +{new_floor:.2%} y sigue subiendo sin techo.",
+                    "success",
+                )
+            elif new_floor > d.dynamic_profit_floor_pct + 0.001:
+                d.dynamic_profit_floor_pct = new_floor
+                self.log(f"Piso móvil elevado a +{new_floor:.2%} (pico del día +{peak_pnl_pct:.2%}).", "success")
+
+        if not is_long_term and d.positive_day_protected and not d.profit_locked and day_pnl_pct <= d.dynamic_profit_floor_pct:
             d.profit_locked = True
             flatten = True
-            reasons.append(f"Piso de día positivo (+{floor:.2%}) alcanzado: se cierran posiciones y se asegura jornada positiva")
-            self.log(f"Piso positivo (+{floor:.2%}) activado: se aseguran ganancias y se bloquean nuevas entradas por hoy.", "success")
+            reasons.append(
+                f"Piso móvil de ganancia (+{d.dynamic_profit_floor_pct:.2%}) alcanzado desde pico (+{peak_pnl_pct:.2%}): se asegura el día en verde"
+            )
+            self.log(
+                f"Piso móvil (+{d.dynamic_profit_floor_pct:.2%}) activado: se cierran posiciones y se asegura ganancia positiva.",
+                "success",
+            )
 
-        max_fees = getattr(r, "max_daily_fees_pct", 0.004)
+        max_fees = getattr(r, "max_daily_fees_pct", 0.0)
         daily_fees_pct = (d.daily_fees / d.start_equity) if d.start_equity else 0.0
+        eff = self.live_cost_efficiency()
         return {"halt": halt, "flatten": flatten, "reasons": reasons, "day_pnl": day_pnl, "day_pnl_pct": day_pnl_pct,
-                "drawdown_pct": dd_pct, "profit_locked": d.profit_locked,
+                "peak_pnl_pct": peak_pnl_pct, "drawdown_pct": dd_pct, "profit_locked": d.profit_locked,
                 "positive_day_protected": d.positive_day_protected,
+                "dynamic_profit_floor_pct": d.dynamic_profit_floor_pct,
+                "cost_efficiency": eff,
                 "daily_fees": round(d.daily_fees, 2),
                 "daily_fees_pct": daily_fees_pct,
-                "daily_fees_used": min(1.0, max(0.0, daily_fees_pct / max(max_fees, 1e-6))),
+                "daily_fees_used": min(1.0, max(0.0, daily_fees_pct / max_fees)) if max_fees > 0 else 0.0,
                 "daily_loss_used": min(1.0, max(0.0, -day_pnl_pct / r.daily_max_loss_pct)),
                 "drawdown_used": min(1.0, dd_pct / r.max_drawdown_pct)}
 
@@ -212,6 +288,7 @@ class ChiefMarketAnalyst(Agent):
                  open_positions: Optional[List[Position]] = None) -> Decision:
         r, s = self.settings.risk, p.signal
         is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
+        eff = self.live_cost_efficiency()
         fails: List[str] = []
         if not entries_enabled:
             fails.append("Sistema sin entradas habilitadas (pausa/stop)")
@@ -220,21 +297,24 @@ class ChiefMarketAnalyst(Agent):
         if gate["halt"] or self.day.halted_reason:
             fails.append("Circuit breaker activo")
         if gate["profit_locked"]:
-            fails.append("Ganancia diaria bloqueada (profit lock / resguardo positivo)")
+            fails.append("Ganancia diaria asegurada (piso móvil / profit lock)")
         if minute < self.day.cooldown_until_minute:
             fails.append(f"Enfriamiento tras {r.max_consecutive_losses} pérdidas seguidas")
         if minute < self.day.symbol_cooldown.get(s.symbol, -1):
             fails.append(f"{s.symbol} en enfriamiento tras pérdida (evita 'revancha')")
-        max_day_trades = getattr(r, "max_trades_per_day", 6)
-        if self.day.trades >= max_day_trades:
-            fails.append(f"Límite de {max_day_trades} operaciones/día alcanzado (resguardo contra costos)")
-        recent = [t for t in self.day.trade_minutes if minute - t < 60]
-        if len(recent) >= r.max_trades_per_hour:
-            fails.append(f"Límite de {r.max_trades_per_hour} operaciones/hora (evita sobre-operar)")
-        # Presupuesto máximo de comisiones diarias (evita que los fees superen a las ganancias)
-        max_fees_abs = getattr(r, "max_daily_fees_pct", 0.004) * self.day.start_equity
-        if self.day.daily_fees + p.est_round_trip_cost > max_fees_abs:
-            fails.append(f"Presupuesto diario de costos alcanzado (${self.day.daily_fees:,.0f} + ${p.est_round_trip_cost:,.0f} > ${max_fees_abs:,.0f})")
+        max_day_trades = getattr(r, "max_trades_per_day", 0)
+        if max_day_trades > 0 and self.day.trades >= max_day_trades:
+            fails.append(f"Límite de {max_day_trades} operaciones/día alcanzado")
+        if r.max_trades_per_hour > 0:
+            recent = [t for t in self.day.trade_minutes if minute - t < 60]
+            if len(recent) >= r.max_trades_per_hour:
+                fails.append(f"Límite de {r.max_trades_per_hour} operaciones/hora")
+        # Tope fijo de comisiones SOLO si se configuró explícitamente > 0
+        max_fees_pct = getattr(r, "max_daily_fees_pct", 0.0)
+        if max_fees_pct > 0:
+            max_fees_abs = max_fees_pct * self.day.start_equity
+            if self.day.daily_fees + p.est_round_trip_cost > max_fees_abs:
+                fails.append(f"Presupuesto diario de costos alcanzado (${self.day.daily_fees:,.0f} + ${p.est_round_trip_cost:,.0f} > ${max_fees_abs:,.0f})")
         # Filtro de correlación sectorial (máx 1 posición simultánea por sector)
         sym_sec = self.symbol_sectors.get(s.symbol, "GENERAL")
         if open_positions and sym_sec != "GENERAL":
@@ -244,18 +324,23 @@ class ChiefMarketAnalyst(Agent):
                     break
         if not self.mood.get("entries_allowed"):
             fails.append(f"Ánimo de mercado: {self.mood.get('reason')}")
+        if not is_long_term and eff["status"] == "AJUSTADO" and self.mood.get("regime") == Regime.VOLATILE.value:
+            fails.append("Eficiencia AJUSTADA: se evitan entradas en régimen VOLATILE hasta recuperar margen sobre costos")
         if s.side == Side.SELL and not self.settings.allow_short:
             fails.append("Ventas en corto deshabilitadas")
-        if s.confidence < r.min_confidence:
-            fails.append(f"Confianza {s.confidence:.2f} < {r.min_confidence:.2f}")
+        req_conf = min(0.95, r.min_confidence + eff["conf_delta"])
+        if s.confidence < req_conf:
+            extra = f" (ajustada por eficiencia {eff['status']})" if eff["conf_delta"] > 0 else ""
+            fails.append(f"Confianza {s.confidence:.2f} < {req_conf:.2f}{extra}")
         if s.reward_risk < r.min_reward_risk:
             fails.append(f"Beneficio/riesgo {s.reward_risk:.2f} < {r.min_reward_risk}")
         min_target = getattr(r, "min_target_pct", 0.020)
         if s.target_pct < min_target:
             fails.append(f"Objetivo {s.target_pct:.2%} < {min_target:.2%} mínimo requerido")
         cost = self.settings.costs.round_trip
-        if s.target_pct < r.min_reward_cost_ratio * cost:
-            fails.append(f"Objetivo {s.target_pct:.2%} no cubre {r.min_reward_cost_ratio}x costos ({cost:.2%})")
+        req_cost_ratio = eff["req_cost_ratio"]
+        if s.target_pct < req_cost_ratio * cost:
+            fails.append(f"Objetivo {s.target_pct:.2%} no cubre {req_cost_ratio:.1f}x costos ({cost:.2%}) [{eff['status']}]")
         if s.spread_pct > r.max_spread_pct:
             fails.append(f"Spread {s.spread_pct:.2%} > {r.max_spread_pct:.2%}")
         stretch = s.features.get("stretch_atr", 0)
@@ -271,32 +356,29 @@ class ChiefMarketAnalyst(Agent):
 
         qty = p.quantity
         frac = getattr(self.settings, "allow_fractional_qty", False)
-        mult = self.mood.get("size_multiplier", 1.0)
-        if not is_long_term and self.day.positive_day_protected:
-            mult *= 0.5
+        mult = self.mood.get("size_multiplier", 1.0) * eff["size_mult"]
         if mult < 1.0:
             qty = round(qty * mult, 4) if frac else math.floor(qty * mult)
             if (frac and qty < 0.001) or (not frac and qty < 1):
-                return Decision(p.id, s.symbol, False, self.name, ["Tamaño reducido por volatilidad/resguardo < mínimo"])
+                return Decision(p.id, s.symbol, False, self.name, ["Tamaño reducido por volatilidad/eficiencia < mínimo"])
 
-        # Si el día ya está en resguardo positivo, dimensionar para que un Stop Loss NO borre el piso verde
-        if not is_long_term and self.day.positive_day_protected:
-            floor = getattr(r, "positive_day_floor_pct", 0.001)
+        # Si el piso móvil está activo y la eficiencia NO está estimulada, acota el riesgo al colchón;
+        # si viene ESTIMULADO (ganando bien sobre costos), deja correr el tamaño completo para maximizar ganancias
+        if not is_long_term and self.day.positive_day_protected and eff["status"] != "ESTIMULADO":
+            floor = self.day.dynamic_profit_floor_pct or getattr(r, "positive_day_floor_pct", 0.002)
             cushion = equity - self.day.start_equity * (1 + floor)
             unit_loss = (s.entry - s.stop) + s.entry * cost
-            if unit_loss > 0:
-                max_qty_safe = round(max(0.0, cushion) / unit_loss, 4) if frac else math.floor(max(0.0, cushion) / unit_loss)
-                if (frac and max_qty_safe < 0.001) or (not frac and max_qty_safe < 1):
-                    return Decision(p.id, s.symbol, False, self.name,
-                                    [f"Resguardo de día positivo: el riesgo excede el colchón protegido (+{floor:.2%})"])
-                qty = min(qty, max_qty_safe)
+            if unit_loss > 0 and cushion > 0:
+                max_qty_safe = round(cushion / unit_loss, 4) if frac else math.floor(cushion / unit_loss)
+                if (frac and max_qty_safe >= 0.001) or (not frac and max_qty_safe >= 1):
+                    qty = min(qty, max_qty_safe)
 
         qty_str = f"{qty:.4f}" if frac else f"{int(qty)}"
         ok = [f"✔ {s.symbol} x{qty_str} @ {s.entry:,.2f} | SL {s.stop:,.2f} ({(s.stop / s.entry - 1):.2%}) | "
               f"TP {s.target:,.2f} (+{s.target_pct:.2%}) | B/R {s.reward_risk:.1f} | conf {s.confidence:.2f} | "
-              f"cartera {p.sleeve} | régimen {self.mood.get('regime')}"]
+              f"eficiencia {eff['status']} | régimen {self.mood.get('regime')}"]
         if qty != p.quantity:
-            ok.append(f"Tamaño ajustado {p.quantity}→{qty_str} por régimen/resguardo")
+            ok.append(f"Tamaño ajustado {p.quantity}→{qty_str} por régimen/eficiencia/piso móvil")
         return Decision(p.id, s.symbol, True, self.name, ok, adjusted_quantity=qty)
 
     # ------------------------------------------------------------------ supervisión continua
@@ -328,6 +410,7 @@ class ChiefMarketAnalyst(Agent):
     def on_trade_closed(self, trade: Trade, minute: int) -> None:
         d, r = self.day, self.settings.risk
         d.trades += 1
+        d.gross_total += trade.gross_pnl
         d.realized += trade.net_pnl
         d.daily_fees += trade.fees
         d.trade_minutes.append(minute)

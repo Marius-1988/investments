@@ -235,22 +235,45 @@ def test_sp500_separate_portfolio_budget_and_execution():
 
 def test_chief_positive_day_protection_and_fee_budget():
     c = _chief_ready()
-    # Sube +0.45% => activa resguardo de día positivo
-    g1 = c.risk_gate(S.capital_ars * 1.0045)
+    # Sube +0.80% => activa piso móvil (55% de +0.80% = +0.44%) SIN bloquear nuevas entradas
+    g1 = c.risk_gate(S.capital_ars * 1.0080)
     assert g1["positive_day_protected"] is True
     assert g1["profit_locked"] is False
-    # Retrocede al piso protegido (+0.08% <= +0.10%) => cierra posiciones y asegura jornada en verde
-    g2 = c.risk_gate(S.capital_ars * 1.0008)
+    assert g1["dynamic_profit_floor_pct"] == pytest.approx(0.0044)
+
+    # Si sigue subiendo a +3.00%, el piso móvil sube a +1.65% y NO frena la racha alcista (sin techo!)
+    g_up = c.risk_gate(S.capital_ars * 1.0300)
+    assert g_up["profit_locked"] is False
+    assert g_up["dynamic_profit_floor_pct"] == pytest.approx(0.0165)
+
+    # Si retrocede hasta tocar el piso móvil (+1.60% <= +1.65%) => cierra y asegura el día en verde
+    g2 = c.risk_gate(S.capital_ars * 1.0160)
     assert g2["profit_locked"] is True
     assert g2["flatten"] is True
 
-    # Presupuesto diario de comisiones: si ya superó el tope, rechaza nuevas entradas
+    # Motor dinámico de eficiencia viva: NO frena el día tras 6 ops si es rentable;
+    # si hay desgaste por costos, sube la exigencia en vez de apagar la cartera
     c2 = _chief_ready()
-    c2.day.daily_fees = S.capital_ars * S.risk.max_daily_fees_pct
-    p = OrderProposal(sig(atr=5.0), "conservative", 10, 10000, 50)
-    d = _validate(c2, p)
-    assert not d.approved
-    assert any("Presupuesto diario de costos" in r for r in d.reasons)
+    c2.day.trades = 8
+    c2.day.gross_total = 15000.0
+    c2.day.daily_fees = 3000.0
+    c2.day.realized = 12000.0
+    eff_good = c2.live_cost_efficiency()
+    assert eff_good["status"] == "ESTIMULADO"
+    assert _validate(c2, OrderProposal(sig(atr=5.0), "conservative", 10, 10000, 50)).approved
+
+    # Caso desgaste: bruto < costos => pasa a AJUSTADO (exige 1.4x margen y +0.05 conf, sin bloquear el día)
+    c3 = _chief_ready()
+    c3.day.trades = 4
+    c3.day.gross_total = 1000.0
+    c3.day.daily_fees = 3000.0
+    c3.day.realized = -2000.0
+    eff_bad = c3.live_cost_efficiency()
+    assert eff_bad["status"] == "AJUSTADO"
+    assert eff_bad["req_cost_ratio"] > S.risk.min_reward_cost_ratio
+    assert eff_bad["conf_delta"] > 0
+    # Un setup de alta calidad (conf 0.85, buen margen) SIGUE siendo aprobado para recuperar!
+    assert _validate(c3, OrderProposal(sig(atr=5.0, conf=0.85), "conservative", 10, 10000, 50)).approved
 
 
 def test_sp500_long_term_no_time_stop_and_no_eod_flatten():

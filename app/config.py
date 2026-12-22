@@ -46,17 +46,19 @@ class RiskCfg(BaseModel):
     min_target_pct: float = 0.020
     max_holding_minutes: int = 120     # 0 = sin límite de tiempo (largo plazo)
     min_holding_minutes: int = 30
-    daily_max_loss_pct: float = 0.012
-    daily_profit_lock_pct: float = 0.025
-    positive_day_protect_trigger_pct: float = 0.004   # al ganar +0.40% neto en el día, activa piso positivo
-    positive_day_floor_pct: float = 0.001             # piso mínimo protegido (+0.10%): intenta cerrar siempre en verde
-    max_daily_fees_pct: float = 0.006                 # tope de comisiones diarias (0.60% del capital)
-    max_trades_per_day: int = 6                       # tope diario de operaciones (evita desgaste por fees)
-    max_drawdown_pct: float = 0.025
+    daily_max_loss_pct: float = 0.010
+    daily_profit_lock_pct: float = 0.0                # 0 = sin techo fijo (usa piso móvil de ganancia)
+    positive_day_protect_trigger_pct: float = 0.007   # al ganar +0.70% neto, activa piso móvil (da aire a días fuertes)
+    positive_day_floor_pct: float = 0.0020            # piso mínimo protegido (+0.20%)
+    trailing_profit_keep_ratio: float = 0.55          # retiene dinámicamente el 55% del pico de ganancia (sin techo)
+    max_daily_fees_pct: float = 0.0                   # 0 = sin tope fijo absoluto (control vivo por eficiencia)
+    max_trades_per_day: int = 0                       # 0 = sin tope rígido diario (deja correr los días buenos)
+    cost_efficiency_min_trades: int = 3               # desde 3 trades evalúa ratio bruto/costos en vivo
+    max_drawdown_pct: float = 0.022
     max_consecutive_losses: int = 2
     cooldown_minutes_after_losses: int = 20
     symbol_cooldown_minutes: int = 20
-    max_trades_per_hour: int = 2
+    max_trades_per_hour: int = 3
     min_reward_cost_ratio: float = 5.0
     min_reward_risk: float = 2.0
     max_spread_pct: float = 0.006
@@ -148,16 +150,18 @@ class SP500Cfg(BaseModel):
             max_holding_minutes=0,          # 0 = sin salida por tiempo (retiene días/semanas)
             min_holding_minutes=1440,       # horizonte mínimo referencial: 1+ día
             daily_max_loss_pct=0.030,
-            daily_profit_lock_pct=0.100,
+            daily_profit_lock_pct=0.0,      # 0 = sin techo fijo de ganancia en largo plazo
             positive_day_protect_trigger_pct=0.030,
             positive_day_floor_pct=0.010,
-            max_daily_fees_pct=0.003,
-            max_trades_per_day=4,
+            trailing_profit_keep_ratio=0.60,
+            max_daily_fees_pct=0.0,         # 0 = sin tope rígido absoluto
+            max_trades_per_day=0,           # 0 = sin límite rígido diario (acumula dips disponibles)
+            cost_efficiency_min_trades=3,
             max_drawdown_pct=0.060,
             max_consecutive_losses=3,
-            cooldown_minutes_after_losses=30,
-            symbol_cooldown_minutes=60,
-            max_trades_per_hour=2,
+            cooldown_minutes_after_losses=20,
+            symbol_cooldown_minutes=30,
+            max_trades_per_hour=0,          # 0 = permite comprar múltiples puntas bajas si el mercado corrige
             min_reward_cost_ratio=15.0,
             min_reward_risk=2.5,
             max_spread_pct=0.006,

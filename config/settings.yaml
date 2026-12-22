@@ -50,22 +50,24 @@ risk:
   min_target_pct: 0.020           # objetivo mínimo bruto de 2.0% (~5.8x los costos ida+vuelta)
   max_holding_minutes: 120        # ventana intradiaria óptima: 30-120 minutos (evita desgaste por fees)
   min_holding_minutes: 30
-  daily_max_loss_pct: 0.012       # circuit breaker: -1.2% en el día => cierra todo y frena
-  daily_profit_lock_pct: 0.025    # +2.5% en el día => bloquea nuevas entradas y asegura ganancia
-  positive_day_protect_trigger_pct: 0.004  # desde +0.40% neto activa modo resguardo de día positivo
-  positive_day_floor_pct: 0.001   # piso positivo protegido (+0.10%): intenta cerrar el día en verde
-  max_daily_fees_pct: 0.006       # presupuesto máximo diario en comisiones (0.60% del capital)
-  max_trades_per_day: 6           # máx 6 operaciones por día (prioriza calidad sobre cantidad)
-  max_drawdown_pct: 0.025         # caída máxima desde el pico intradiario de equity
+  daily_max_loss_pct: 0.010       # circuit breaker: -1.0% en el día => cierra todo y frena (asimetría favorable)
+  daily_profit_lock_pct: 0.0      # 0 = SIN techo fijo de ganancia (usa piso móvil para ganar lo máximo posible)
+  positive_day_protect_trigger_pct: 0.007  # desde +0.70% neto activa piso móvil (deja respirar los días grandes)
+  positive_day_floor_pct: 0.0020  # piso mínimo protegido (+0.20%)
+  trailing_profit_keep_ratio: 0.55 # protege dinámicamente el 55% de la ganancia máxima alcanzada en el día
+  max_daily_fees_pct: 0.0         # 0 = sin tope absoluto de fees (evaluación viva ganancia bruta vs costos)
+  max_trades_per_day: 0           # 0 = sin límite rígido de operaciones/día (no frena días ganadores)
+  cost_efficiency_min_trades: 3   # desde 3 ops evalúa en vivo si la ganancia bruta supera holgadamente los costos
+  max_drawdown_pct: 0.022         # caída máxima desde el pico intradiario de equity
   max_consecutive_losses: 2
   cooldown_minutes_after_losses: 20
   symbol_cooldown_minutes: 20     # tras perder en un activo, no re-entrar en 20 min (anti-revancha)
-  max_trades_per_hour: 2          # máx 2 operaciones por hora
-  min_reward_cost_ratio: 5.0      # el objetivo bruto debe ser >= 5.0x los costos ida+vuelta
+  max_trades_per_hour: 3          # ritmo selectivo (hasta 3 ops/hora sin límite diario)
+  min_reward_cost_ratio: 5.0      # base dinámica: 5.0x costos (sube a 7.0x automáticamente si hay desgaste)
   min_reward_risk: 2.0
   max_spread_pct: 0.006
   max_slippage_pct: 0.002
-  min_confidence: 0.72
+  min_confidence: 0.72            # base dinámica (sube +0.05 si la eficiencia costo/ganancia cae)
   max_total_exposure_pct: 0.85    # nunca más del 85% del capital invertido a la vez
 
 costs:
@@ -148,16 +150,18 @@ sp500:
     max_holding_minutes: 0        # 0 = SIN límite de tiempo (retiene días o semanas)
     min_holding_minutes: 1440     # horizonte referencial mínimo: 1+ día
     daily_max_loss_pct: 0.030
-    daily_profit_lock_pct: 0.100
+    daily_profit_lock_pct: 0.0    # 0 = sin techo de ganancia en largo plazo
     positive_day_protect_trigger_pct: 0.030
     positive_day_floor_pct: 0.010
-    max_daily_fees_pct: 0.003
-    max_trades_per_day: 4         # compra selectiva día a día en oportunidades de baja
+    trailing_profit_keep_ratio: 0.60
+    max_daily_fees_pct: 0.0       # 0 = sin tope fijo de fees (evaluación viva costo vs ganancia)
+    max_trades_per_day: 0         # 0 = sin límite diario rígido (aprovecha todas las puntas bajas del día)
+    cost_efficiency_min_trades: 3
     max_drawdown_pct: 0.060
     max_consecutive_losses: 3
-    cooldown_minutes_after_losses: 30
-    symbol_cooldown_minutes: 60
-    max_trades_per_hour: 2
+    cooldown_minutes_after_losses: 20
+    symbol_cooldown_minutes: 30
+    max_trades_per_hour: 0        # 0 = sin tope horario (puede acumular varias oportunidades en una corrección)
     min_reward_cost_ratio: 15.0   # objetivo >= 15x los costos ida+vuelta
     min_reward_risk: 2.5
     max_spread_pct: 0.006

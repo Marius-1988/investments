@@ -363,21 +363,28 @@ function renderDesk(s) {
     const u = Math.max(0, Math.min(1, used || 0)); const color = u > .8 ? "var(--bad)" : u > .5 ? "var(--warn)" : "var(--ok)";
     return `<div class="meter"><div class="lbl"><span>${label}</span><span>${txt}</span></div><div class="bar"><div class="fill" style="width:${u * 100}%;background:${color}"></div></div></div>`;
   };
-  const maxDayTrades = L.max_trades_per_day || 6;
-  const tradesToday = r.trades_today ?? k.trades ?? 0;
+  const eff = r.cost_efficiency || g.cost_efficiency || {};
+  const effStatus = eff.status || "WARMUP";
+  const effRatioTxt = eff.gross_to_fee != null ? `${fmt(eff.gross_to_fee, 1)}x costos` : "calibrando";
+  const effUsed = effStatus === "AJUSTADO" ? 0.85 : effStatus === "NORMAL" ? 0.45 : effStatus === "ESTIMULADO" ? 0.15 : 0.25;
+  const maxHr = r.max_trades_per_hour || 0;
+  const hrLabel = maxHr > 0 ? `${r.trades_last_hour} / ${maxHr}` : `${r.trades_last_hour} (sin tope)`;
+  const hrUsed = maxHr > 0 ? r.trades_last_hour / maxHr : 0.1;
   $("#risk-meters").innerHTML =
     meter("Límite de pérdida diaria", g.daily_loss_used, `${pct(Math.min(0, g.day_pnl_pct || 0))} / -${pct(L.daily_max_loss_pct)}`) +
     meter("Drawdown intradiario", g.drawdown_used, `${pct(g.drawdown_pct || 0)} / ${pct(L.max_drawdown_pct)}`) +
-    meter("Presupuesto comisiones hoy", g.daily_fees_used, `${money(g.daily_fees || 0, cur)} / ${pct(L.max_daily_fees_pct || 0.006)}`) +
-    meter("Operaciones hoy / límite", tradesToday / maxDayTrades, `${tradesToday} / ${maxDayTrades} (hora: ${r.trades_last_hour}/${r.max_trades_per_hour})`) +
+    meter("Eficiencia viva (Bruto vs Costos)", effUsed, `${effStatus} · ${effRatioTxt} (req ${fmt(eff.req_cost_ratio || 4.5, 1)}x)`) +
+    meter("Ritmo horario (sin tope diario)", hrUsed, `${hrLabel} · hoy: ${r.trades_today ?? k.trades ?? 0}`) +
     meter("Exposición", (k.exposure_pct || 0) / L.max_total_exposure_pct, `${pct(k.exposure_pct, 1)} / ${pct(L.max_total_exposure_pct, 0)}`);
+  const dynFloor = g.dynamic_profit_floor_pct || L.positive_day_floor_pct || 0.0015;
+  const peakPct = g.peak_pnl_pct || 0;
   $("#risk-kv").innerHTML = [
     ["Estrategia", isLongTerm ? "Largo Plazo (Compra en mínimos)" : `Intradiario (${minHold}-${maxHold} min)`],
     ["Horizonte de tenencia", isLongTerm ? "Días / Semanas (sin cierre forzado)" : `Máx. ${maxHold} min (cierre diario)`],
-    ["Riesgo por operación", pct(L.risk_per_trade_pct)],
-    ["Costo ida+vuelta", pct(L.round_trip_cost_pct)],
-    ["Resguardo día positivo", isLongTerm ? "No aplica (largo plazo)" : (g.positive_day_protected ? `ACTIVO (piso +${pct(L.positive_day_floor_pct || 0.001)})` : `En espera (activa a +${pct(L.positive_day_protect_trigger_pct || 0.004)})`)],
-    ["Profit lock", g.profit_locked ? "ACTIVO" : "no"],
+    ["Motor costos vs ganancia", `${effStatus} · prom. bruto ${money(eff.avg_gross || 0, cur)} vs fee ${money(eff.avg_fee || 0, cur)}`],
+    ["Límite de operaciones/día", L.max_trades_per_day > 0 ? `${L.max_trades_per_day} ops` : "Dinámico (sin techo rígido)"],
+    ["Piso móvil (sin techo)", isLongTerm ? "No aplica (largo plazo)" : (g.positive_day_protected ? `ACTIVO · piso +${pct(dynFloor)} (pico +${pct(peakPct)})` : `En espera (activa a +${pct(L.positive_day_protect_trigger_pct || 0.005)})`)],
+    ["Ganancia asegurada", g.profit_locked ? "SÍ (piso alcanzado)" : "No (ganando libre)"],
     ["Enfriamiento", r.cooldown_active ? "ACTIVO" : "no"],
     ["Circuit breaker", r.halted_reason ? esc(r.halted_reason) : "OK"],
   ].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("");
