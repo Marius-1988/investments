@@ -80,18 +80,68 @@ mood:
   min_breadth_for_longs: 0.35     # % de activos subiendo
   regime_flip_limit: 4            # cambios de régimen en 10 ticks => mercado "difícil de diagnosticar"
 
-# Universo: panel líder BYMA + bonos soberanos con sector asignado para filtro anti-correlación
+instrument_analyst:
+  min_score: 55.0                 # puntaje mínimo compuesto (0-100) para habilitar instrumento hoy
+  max_selected: 7                 # máximo de instrumentos seleccionados para operar en el día
+  min_selected: 3                 # mínimo de instrumentos activos para mantener diversificación
+  max_per_sector: 2               # tope sectorial en la selección diaria (Bodie, Kane & Marcus)
+
+# Universo BYMA: panel líder + bonos soberanos con sector y perfil de calidad/valuación (Graham-Buffett-Damodaran)
 universe:
-  - {symbol: AL30,  sector: BONOS,       static_risk: LOW,    sim_price: 70000,  sim_vol: 0.0009}
-  - {symbol: GD30,  sector: BONOS,       static_risk: LOW,    sim_price: 74000,  sim_vol: 0.0008}
-  - {symbol: GGAL,  sector: BANCOS,      static_risk: MEDIUM, sim_price: 6500,   sim_vol: 0.0022}
-  - {symbol: YPFD,  sector: ENERGIA,     static_risk: MEDIUM, sim_price: 42000,  sim_vol: 0.0020}
-  - {symbol: PAMP,  sector: ENERGIA,     static_risk: MEDIUM, sim_price: 3800,   sim_vol: 0.0020}
-  - {symbol: BMA,   sector: BANCOS,      static_risk: MEDIUM, sim_price: 11000,  sim_vol: 0.0023}
-  - {symbol: TXAR,  sector: MATERIALES,  static_risk: MEDIUM, sim_price: 900,    sim_vol: 0.0019}
-  - {symbol: ALUA,  sector: MATERIALES,  static_risk: MEDIUM, sim_price: 850,    sim_vol: 0.0019}
-  - {symbol: TGSU2, sector: ENERGIA,     static_risk: MEDIUM, sim_price: 6800,   sim_vol: 0.0021}
-  - {symbol: SUPV,  sector: BANCOS,      static_risk: HIGH,   sim_price: 2700,   sim_vol: 0.0038}
-  - {symbol: COME,  sector: HOLDING,     static_risk: HIGH,   sim_price: 190,    sim_vol: 0.0042}
-  - {symbol: EDN,   sector: UTILITIES,   static_risk: HIGH,   sim_price: 2200,   sim_vol: 0.0036}
-  - {symbol: CRES,  sector: AGRO_INMOB,  static_risk: HIGH,   sim_price: 1500,   sim_vol: 0.0034}
+  - {symbol: AL30,  sector: BONOS,       asset_class: BOND,   static_risk: LOW,    sim_price: 70000, sim_vol: 0.0009, moat_score: 72, valuation_score: 82}
+  - {symbol: GD30,  sector: BONOS,       asset_class: BOND,   static_risk: LOW,    sim_price: 74000, sim_vol: 0.0008, moat_score: 75, valuation_score: 80}
+  - {symbol: GGAL,  sector: BANCOS,      asset_class: EQUITY, static_risk: MEDIUM, sim_price: 6500,  sim_vol: 0.0022, moat_score: 78, valuation_score: 72}
+  - {symbol: YPFD,  sector: ENERGIA,     asset_class: EQUITY, static_risk: MEDIUM, sim_price: 42000, sim_vol: 0.0020, moat_score: 84, valuation_score: 78}
+  - {symbol: PAMP,  sector: ENERGIA,     asset_class: EQUITY, static_risk: MEDIUM, sim_price: 3800,  sim_vol: 0.0020, moat_score: 82, valuation_score: 76}
+  - {symbol: BMA,   sector: BANCOS,      asset_class: EQUITY, static_risk: MEDIUM, sim_price: 11000, sim_vol: 0.0023, moat_score: 76, valuation_score: 74}
+  - {symbol: TXAR,  sector: MATERIALES,  asset_class: EQUITY, static_risk: MEDIUM, sim_price: 900,   sim_vol: 0.0019, moat_score: 74, valuation_score: 79}
+  - {symbol: ALUA,  sector: MATERIALES,  asset_class: EQUITY, static_risk: MEDIUM, sim_price: 850,   sim_vol: 0.0019, moat_score: 72, valuation_score: 75}
+  - {symbol: TGSU2, sector: ENERGIA,     asset_class: EQUITY, static_risk: MEDIUM, sim_price: 6800,  sim_vol: 0.0021, moat_score: 80, valuation_score: 75}
+  - {symbol: SUPV,  sector: BANCOS,      asset_class: EQUITY, static_risk: HIGH,   sim_price: 2700,  sim_vol: 0.0038, moat_score: 62, valuation_score: 66}
+  - {symbol: COME,  sector: HOLDING,     asset_class: EQUITY, static_risk: HIGH,   sim_price: 190,   sim_vol: 0.0042, moat_score: 58, valuation_score: 62}
+  - {symbol: EDN,   sector: UTILITIES,   asset_class: EQUITY, static_risk: HIGH,   sim_price: 2200,  sim_vol: 0.0036, moat_score: 64, valuation_score: 65}
+  - {symbol: CRES,  sector: AGRO_INMOB,  asset_class: EQUITY, static_risk: HIGH,   sim_price: 1500,  sim_vol: 0.0034, moat_score: 66, valuation_score: 70}
+
+# =====================================================================
+#  Cartera S&P 500 (presupuesto separado de $1.000.000)
+# =====================================================================
+sp500:
+  name: "Cartera S&P 500"
+  currency: "USD"
+  capital: 1000000
+  ticker_suffix: ""
+  market_hours:
+    timezone: America/New_York
+    open: "09:30"
+    close: "16:00"
+    no_entry_after_open_min: 30
+    no_entry_before_close_min: 30
+    flatten_before_close_min: 10
+    auto_start: true
+    ignore_schedule_in_simulation: true
+  portfolios:
+    conservative:
+      weight: 0.80
+      allowed_risk: [LOW, MEDIUM]
+      max_open_positions: 2
+    aggressive:
+      weight: 0.20
+      allowed_risk: [HIGH]
+      max_open_positions: 1
+  costs:
+    commission_pct_per_side: 0.0005
+    vat_on_commission: 0.0
+    market_fees_pct_per_side: 0.0002
+  universe:
+    - {symbol: SPY,   sector: INDEX_SP500,      asset_class: ETF,    static_risk: LOW,    sim_price: 590, sim_vol: 0.0011, moat_score: 92, valuation_score: 74}
+    - {symbol: BRK-B, sector: FINANCIERO_VALUE, asset_class: EQUITY, static_risk: LOW,    sim_price: 465, sim_vol: 0.0012, moat_score: 94, valuation_score: 84}
+    - {symbol: JNJ,   sector: SALUD,            asset_class: EQUITY, static_risk: LOW,    sim_price: 158, sim_vol: 0.0011, moat_score: 86, valuation_score: 82}
+    - {symbol: MSFT,  sector: TECNOLOGIA,       asset_class: EQUITY, static_risk: MEDIUM, sim_price: 435, sim_vol: 0.0019, moat_score: 95, valuation_score: 72}
+    - {symbol: AAPL,  sector: TECNOLOGIA,       asset_class: EQUITY, static_risk: MEDIUM, sim_price: 232, sim_vol: 0.0018, moat_score: 94, valuation_score: 70}
+    - {symbol: AMZN,  sector: CONSUMO_DISC,     asset_class: EQUITY, static_risk: MEDIUM, sim_price: 215, sim_vol: 0.0022, moat_score: 90, valuation_score: 73}
+    - {symbol: GOOGL, sector: COMUNICACIONES,   asset_class: EQUITY, static_risk: MEDIUM, sim_price: 182, sim_vol: 0.0021, moat_score: 90, valuation_score: 80}
+    - {symbol: JPM,   sector: FINANCIERO,       asset_class: EQUITY, static_risk: MEDIUM, sim_price: 240, sim_vol: 0.0019, moat_score: 84, valuation_score: 79}
+    - {symbol: XOM,   sector: ENERGIA,          asset_class: EQUITY, static_risk: MEDIUM, sim_price: 118, sim_vol: 0.0020, moat_score: 78, valuation_score: 81}
+    - {symbol: NVDA,  sector: SEMICONDUCTORES,  asset_class: EQUITY, static_risk: HIGH,   sim_price: 138, sim_vol: 0.0034, moat_score: 92, valuation_score: 64}
+    - {symbol: META,  sector: COMUNICACIONES,   asset_class: EQUITY, static_risk: HIGH,   sim_price: 595, sim_vol: 0.0029, moat_score: 88, valuation_score: 75}
+    - {symbol: TSLA,  sector: AUTOMOTRIZ_TECH,  asset_class: EQUITY, static_risk: HIGH,   sim_price: 340, sim_vol: 0.0039, moat_score: 76, valuation_score: 55}

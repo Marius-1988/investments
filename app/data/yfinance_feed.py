@@ -15,8 +15,9 @@ class YFinanceFeed(MarketDataFeed):
     name = "yfinance"
     accelerated = False
 
-    def __init__(self, poll_seconds: int = 60):
+    def __init__(self, poll_seconds: int = 60, ticker_suffix: str = ".BA"):
         self.poll_seconds = poll_seconds
+        self.ticker_suffix = ticker_suffix
         self.symbols: List[str] = []
         self.last_fetch = 0.0
         self.last_bar_ts: Dict[str, float] = {}
@@ -25,13 +26,14 @@ class YFinanceFeed(MarketDataFeed):
     def _download(self) -> Dict[str, List[Bar]]:
         import yfinance as yf  # import diferido: dependencia opcional
 
-        tickers = " ".join(f"{s}.BA" for s in self.symbols)
+        tickers = " ".join(f"{s}{self.ticker_suffix}" for s in self.symbols)
         df = yf.download(tickers=tickers, period="1d", interval="1m", group_by="ticker",
                          progress=False, auto_adjust=False, threads=True)
         out: Dict[str, List[Bar]] = {}
         for s in self.symbols:
+            tk = f"{s}{self.ticker_suffix}"
             try:
-                sub = df[f"{s}.BA"].dropna() if len(self.symbols) > 1 else df.dropna()
+                sub = df[tk].dropna() if len(self.symbols) > 1 else df.dropna()
             except KeyError:
                 continue
             out[s] = [Bar(ts.timestamp(), float(r["Open"]), float(r["High"]), float(r["Low"]),

@@ -115,15 +115,21 @@ class ShortTermRiskAnalyst(Agent):
         }
         return assessment, signal
 
-    def analyze(self, market: MarketState) -> List[Signal]:
+    def analyze(self, market: MarketState, allowed_symbols: Optional[List[str]] = None) -> List[Signal]:
+        allowed_set = set(allowed_symbols) if allowed_symbols is not None else None
         assessments, signals = [], []
         for s in market.symbols:
             a, sig = self.assess(s, market)
             if a:
+                is_selected = allowed_set is None or s in allowed_set
+                a["selected_today"] = is_selected
+                if not is_selected:
+                    a["signal"] = "EXCLUIDO"
+                    a["opportunity"] = 0.0
                 assessments.append(a)
-            if sig:
+            if sig and (allowed_set is None or s in allowed_set):
                 signals.append((a["opportunity"], sig))
-        assessments.sort(key=lambda x: x["opportunity"], reverse=True)
+        assessments.sort(key=lambda x: (x.get("selected_today", True), x["opportunity"]), reverse=True)
         self.last_assessments = assessments
         signals.sort(key=lambda t: t[0], reverse=True)
         return [s for _, s in signals]

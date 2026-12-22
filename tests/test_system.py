@@ -165,3 +165,55 @@ def test_system_reset():
     assert snap["kpis"]["total_pnl"] == pytest.approx(0.0)
     assert snap["kpis"]["trades"] == 0
     assert len(s.positions) == 0
+
+
+def test_instrument_analyst_runs_first_and_filters_universe():
+    async def run():
+        sysm = TradingSystem(S, desk_id="byma")
+        await sysm.start()
+        sysm.loop_task.cancel()
+        await sysm.tick()
+        return sysm
+
+    s = asyncio.run(run())
+    snap = s.snapshot()
+    ia = snap["instrument_analysis"]
+    assert ia["executed"] is True
+    assert len(ia["bibliography"]) == 15
+    assert ia["macro"]["stance"] in ("RISK_ON", "ROTATION_SELECTIVE", "DEFENSIVE_QUALITY", "RISK_OFF")
+    assert len(ia["selected_symbols"]) >= S.instrument_analyst.min_selected
+    assert len(ia["selected_symbols"]) <= S.instrument_analyst.max_selected
+    # Primer agente listado en la arquitectura operativa
+    assert snap["agents"][0]["name"] == "instrument_analyst"
+    # El Analista de Riesgo respeta la selección diaria
+    sel_set = set(ia["selected_symbols"])
+    for a in snap["assessments"]:
+        if a["symbol"] not in sel_set:
+            assert a["selected_today"] is False
+            assert a["signal"] == "EXCLUIDO"
+
+
+def test_sp500_separate_portfolio_budget_and_execution():
+    sp_settings = S.for_sp500()
+    assert sp_settings.capital_ars == pytest.approx(1_000_000)
+    assert sp_settings.currency == "USD"
+    assert any(i.symbol == "SPY" for i in sp_settings.universe)
+
+    async def run():
+        sp = TradingSystem(sp_settings, desk_id="sp500")
+        await sp.start()
+        sp.loop_task.cancel()
+        for _ in range(120):
+            await sp.tick()
+            if sp.state.value == "HALTED":
+                break
+        return sp
+
+    sp = asyncio.run(run())
+    snap = sp.snapshot()
+    assert snap["desk_id"] == "sp500"
+    assert snap["capital"] == pytest.approx(1_000_000)
+    assert snap["instrument_analysis"]["executed"] is True
+    assert len(snap["instrument_analysis"]["bibliography"]) == 15
+    assert snap["kpis"]["equity"] > 0
+    assert snap["kpis"]["exposure_pct"] <= sp_settings.risk.max_total_exposure_pct + 1e-6

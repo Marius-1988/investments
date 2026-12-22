@@ -62,3 +62,56 @@ th:first-child, td:first-child { text-align: left; } th { color: var(--mut); fon
 .score { font-size: 18px; font-weight: 800; color: var(--acc); text-align: right; }
 input { width: 100%; padding: 8px; margin: 4px 0 8px; background: var(--bg); border: 1px solid var(--line); color: var(--txt); border-radius: 8px; }
 .danger-text { color: var(--bad); font-weight: 700; } code { background: var(--bg); padding: 2px 6px; border-radius: 4px; }
+
+/* Pestañas de carteras independientes */
+.desk-tabs { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 18px;
+  background: #0d131f; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.tabs-left { display: flex; gap: 10px; flex-wrap: wrap; }
+.tabs-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.desk-tab { background: var(--panel); color: var(--txt); border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 14px; cursor: pointer; text-align: left; min-width: 250px; transition: border-color .2s, background .2s; }
+.desk-tab:hover { border-color: var(--acc); }
+.desk-tab.active { background: #162238; border-color: var(--acc); box-shadow: 0 0 0 1px rgba(79,140,255,.35) inset; }
+.desk-tab-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.desk-title { font-weight: 700; font-size: 13px; }
+.desk-tab-sub { display: flex; justify-content: space-between; gap: 10px; margin-top: 4px; font-size: 11px; color: var(--mut); }
+.combined-summary { font-size: 12px; color: var(--mut); background: var(--panel); border: 1px solid var(--line);
+  padding: 6px 10px; border-radius: 8px; }
+.small-btn { padding: 5px 10px; font-size: 12px; }
+
+/* Analista de Instrumentos */
+.ia-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.macro-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+@media (max-width: 1050px) { .macro-grid { grid-template-columns: 1fr; } }
+.macro-box { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.macro-title { font-weight: 700; font-size: 12px; color: var(--acc); margin-bottom: 4px; }
+.macro-box p { margin: 4px 0 8px; color: var(--txt); }
+.pill-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.pill { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; font-size: 11px; color: var(--mut); }
+.pill.pos { border-color: rgba(25,195,125,.45); color: var(--ok); }
+.pill.neg { border-color: rgba(255,77,94,.45); color: var(--bad); }
+.drivers-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.mini-lbl { font-size: 11px; font-weight: 700; margin-bottom: 3px; }
+.mini-list { margin: 0; padding-left: 15px; font-size: 11px; color: var(--mut); }
+.mini-list li { margin-bottom: 2px; }
+.badge.RISK_ON { color: var(--ok); border-color: var(--ok); }
+.badge.ROTATION_SELECTIVE { color: var(--acc); border-color: var(--acc); }
+.badge.DEFENSIVE_QUALITY { color: var(--warn); border-color: var(--warn); }
+.badge.RISK_OFF { color: var(--bad); border-color: var(--bad); }
+.verdict { padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; border: 1px solid var(--line); }
+.verdict.SELECCIONADO { color: var(--ok); border-color: var(--ok); background: rgba(25,195,125,.1); }
+.verdict.DESCARTADO { color: var(--bad); border-color: var(--bad); background: rgba(255,77,94,.08); }
+.verdict.OBSERVACION { color: var(--warn); border-color: var(--warn); background: rgba(245,165,36,.08); }
+.row-excluded { opacity: .55; }
+.thesis-cell { max-width: 340px; white-space: normal; text-align: left !important; font-size: 11px; color: var(--mut); }
+.pattern-cell { text-align: left !important; font-size: 11px; }
+
+/* Bibliografía modal */
+.bib-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-top: 10px; }
+.bib-card { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; }
+.bib-card .bib-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; }
+.bib-card .bib-num { font-size: 11px; font-weight: 800; color: var(--acc); }
+.bib-card .bib-pillar { font-size: 10px; color: var(--ok); border: 1px solid rgba(25,195,125,.35); border-radius: 999px; padding: 1px 6px; }
+.bib-card .bib-title { font-weight: 700; font-size: 12px; }
+.bib-card .bib-author { font-size: 11px; color: var(--mut); margin-bottom: 4px; }
+.bib-card .bib-app { font-size: 11px; color: var(--txt); }

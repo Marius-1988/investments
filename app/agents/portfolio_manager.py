@@ -79,6 +79,16 @@ class MultiPortfolioManager(Agent):
         prop.notes.append(f"Tamaño limitado por {binding}; riesgo máx ≈ ${qty * per_unit_risk:,.0f}")
         return prop, "ok"
 
+    def reset(self) -> None:
+        cap = self.settings.capital_ars
+        p = self.settings.portfolios
+        self.sleeves = {
+            "conservative": Sleeve("conservative", p.conservative.weight, list(p.conservative.allowed_risk),
+                                   p.conservative.max_open_positions, cap * p.conservative.weight),
+            "aggressive": Sleeve("aggressive", p.aggressive.weight, list(p.aggressive.allowed_risk),
+                                 p.aggressive.max_open_positions, cap * p.aggressive.weight),
+        }
+
     def on_trade_closed(self, trade: Trade) -> None:
         s = self.sleeves.get(trade.sleeve)
         if s:

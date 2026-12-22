@@ -31,10 +31,96 @@
     <button id="btn-broker" class="btn ghost">🔌 Broker</button>
   </div>
 </header>
+
+<!-- Pestañas de Carteras Independientes -->
+<nav class="desk-tabs" aria-label="Carteras de inversión">
+  <div class="tabs-left" id="desk-tabs">
+    <button class="desk-tab active" data-desk="byma" id="tab-byma">
+      <div class="desk-tab-top">
+        <span class="desk-title">🇦🇷 Cartera BYMA (Argentina)</span>
+        <span class="badge" id="tab-byma-state">—</span>
+      </div>
+      <div class="desk-tab-sub">
+        <span>Presupuesto: $1.000.000</span>
+        <span id="tab-byma-pnl">—</span>
+      </div>
+    </button>
+    <button class="desk-tab" data-desk="sp500" id="tab-sp500">
+      <div class="desk-tab-top">
+        <span class="desk-title">🇺🇸 Cartera S&amp;P 500</span>
+        <span class="badge" id="tab-sp500-state">—</span>
+      </div>
+      <div class="desk-tab-sub">
+        <span>Presupuesto: $1.000.000</span>
+        <span id="tab-sp500-pnl">—</span>
+      </div>
+    </button>
+  </div>
+  <div class="tabs-right">
+    <div class="combined-summary" id="combined-summary">Carteras separadas · $1M c/u</div>
+    <button id="btn-reset-all" class="btn ghost small-btn" title="Reiniciar ambas carteras desde $1.000.000">🔄 Reiniciar ambas</button>
+  </div>
+</nav>
+
 <div id="state-reason" class="reason-bar">—</div>
 
 <main class="grid">
   <section class="kpis" id="kpis"></section>
+
+  <!-- Nuevo Panel: Analista de Instrumentos (1er Agente del Día) -->
+  <section class="card span-12" id="instrument-analyst-card">
+    <div class="card-h">
+      <div>
+        <h2>🧭 Analista de Instrumentos (1° Agente · Apertura del Día)</h2>
+        <span class="muted small" id="ia-meta">Ejecución inicial diaria · Contexto global/local + 15 obras clave</span>
+      </div>
+      <div class="ia-actions">
+        <span id="ia-stance" class="badge">—</span>
+        <button id="btn-reanalyze" class="btn ghost small-btn" data-action="analyze_instruments">🔍 Re-analizar hoy</button>
+        <button id="btn-bib" class="btn ghost small-btn">📚 Bibliografía (15 obras)</button>
+      </div>
+    </div>
+
+    <div class="macro-grid">
+      <div class="macro-box">
+        <div class="macro-title">🌍 Contexto Económico Global</div>
+        <p id="ia-global" class="small">—</p>
+        <div id="ia-metrics" class="pill-list"></div>
+      </div>
+      <div class="macro-box">
+        <div class="macro-title">🏛️ Contexto Local e Interno</div>
+        <p id="ia-local" class="small">—</p>
+        <div id="ia-sectors" class="pill-list"></div>
+      </div>
+      <div class="macro-box">
+        <div class="macro-title">📈 Dirección Esperada Hoy (Subas / Caídas)</div>
+        <p id="ia-thesis" class="small">—</p>
+        <div class="drivers-grid">
+          <div>
+            <div class="mini-lbl pos">Catalizadores de suba</div>
+            <ul id="ia-bullish" class="mini-list"></ul>
+          </div>
+          <div>
+            <div class="mini-lbl neg">Riesgos de caída</div>
+            <ul id="ia-bearish" class="mini-list"></ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="table-wrap" style="margin-top:10px;">
+      <table id="instrument-rankings">
+        <thead>
+          <tr>
+            <th>Activo</th><th>Sector</th><th>Decisión Hoy</th><th>Score</th>
+            <th>Valor/Moat</th><th>Técnico</th><th>Macro/RF</th><th>Quant (KER)</th>
+            <th>Microest.</th><th>Patrón (Bulkowski/Murphy)</th><th>Tesis del Analista</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
 
   <section class="card span-8">
     <div class="card-h"><h2>Ganancias / Pérdidas en vivo</h2><span class="muted" id="pnl-label"></span></div>
@@ -57,13 +143,13 @@
   </section>
 
   <section class="card span-4">
-    <div class="card-h"><h2>Carteras (80% bajo/medio · 20% alto)</h2></div>
+    <div class="card-h"><h2 id="sleeves-title">Carteras (80% bajo/medio · 20% alto)</h2></div>
     <div class="chart-wrap small-chart"><canvas id="sleeve-chart"></canvas></div>
     <div id="sleeves"></div>
   </section>
 
   <section class="card span-4">
-    <div class="card-h"><h2>Agentes</h2></div>
+    <div class="card-h"><h2>Agentes (Orden de ejecución)</h2></div>
     <div id="agents"></div>
   </section>
 
@@ -77,7 +163,7 @@
   <section class="card span-7">
     <div class="card-h"><h2 id="assessments-title">Riesgo por activo</h2></div>
     <div class="table-wrap tall"><table id="assessments"><thead><tr>
-      <th>Activo</th><th>Precio</th><th>Riesgo</th><th>Score</th><th>Vol 1m%</th><th>ATR%</th>
+      <th>Activo</th><th>Hoy</th><th>Precio</th><th>Riesgo</th><th>Score</th><th>Vol 1m%</th><th>ATR%</th>
       <th>Spread%</th><th>RSI</th><th>Tend.</th><th>Señal</th><th>Conf.</th><th>Edge/Costo</th></tr></thead><tbody></tbody></table></div>
   </section>
 
@@ -103,6 +189,18 @@
   ⚠️ Software educativo. No constituye asesoramiento financiero. Operar implica riesgo de pérdida de capital.
   Probá siempre en modo PAPER antes de usar dinero real.
 </footer>
+
+<!-- Modal Bibliografía (15 obras del Analista de Instrumentos) -->
+<div id="bib-modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="card-h">
+      <h2>📚 Marco Bibliográfico del Analista de Instrumentos (15 obras)</h2>
+      <button class="btn ghost" id="close-bib">✕</button>
+    </div>
+    <p class="small muted">Base teórica y operativa utilizada al inicio de cada jornada para ponderar valor intrínseco, tendencia, patrones, renta fija, derivados, eficiencia de sistemas y microestructura.</p>
+    <div id="bib-list" class="bib-grid"></div>
+  </div>
+</div>
 
 <!-- Modal broker -->
 <div id="broker-modal" class="modal hidden">

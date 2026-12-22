@@ -16,6 +16,7 @@ from typing import Deque, Dict, List, Optional
 from .agents.broker_connection import BrokerConnectionAnalyst
 from .agents.chief import ChiefMarketAnalyst
 from .agents.execution import ExecutionAnalyst
+from .agents.instrument_analyst import InstrumentAnalyst
 from .agents.portfolio_manager import MultiPortfolioManager
 from .agents.risk_analyst import ShortTermRiskAnalyst
 from .brokers.base import Broker, BrokerError
@@ -33,8 +34,9 @@ LIVE_CONFIRMATION = "CONFIRMO OPERAR CON DINERO REAL"
 
 
 class TradingSystem:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, desk_id: str = "byma"):
         self.settings = settings
+        self.desk_id = desk_id
         self.calendar = MarketCalendar(settings.market_hours)
         self.journal = Journal()
         self.symbols = [i.symbol for i in settings.universe]
@@ -59,6 +61,7 @@ class TradingSystem:
         self.feed_ready = False
 
         static = {i.symbol: i.static_risk for i in settings.universe}
+        self.instrument_analyst = InstrumentAnalyst(settings, self._log, desk_id=desk_id)
         self.chief = ChiefMarketAnalyst(settings, self._log, self.calendar)
         self.broker_analyst = BrokerConnectionAnalyst(settings, self._log)
         self.risk = ShortTermRiskAnalyst(settings, self._log, static)
@@ -69,13 +72,13 @@ class TradingSystem:
     def _make_feed(self) -> MarketDataFeed:
         if self.settings.data_feed == "yfinance":
             from .data.yfinance_feed import YFinanceFeed
-            return YFinanceFeed()
+            return YFinanceFeed(ticker_suffix=self.settings.ticker_suffix)
         if self.settings.data_feed == "broker":
             return BrokerQuoteFeed(self.broker)
         return SimulatedFeed(self.settings.universe)
 
     def _log(self, agent: str, level: str, msg: str, data: dict) -> None:
-        rec = {"ts": time.time(), "agent": agent, "level": level, "msg": msg}
+        rec = {"ts": time.time(), "desk": self.desk_id, "agent": agent, "level": level, "msg": msg}
         self.activity.appendleft(rec)
         self.journal.write("log", rec)
 
@@ -117,6 +120,11 @@ class TradingSystem:
                 self.feed_ready = True
             if not self.broker.connected:
                 await self.broker.connect()
+            # 1er agente del día: Analista de Instrumentos (macro global/local + 15 obras)
+            if not self.instrument_analyst.last_report.get("executed"):
+                day_str = str(self.calendar.now().date())
+                report = self.instrument_analyst.select_daily_instruments(self.market, day_label=day_str)
+                self.journal.write("instrument_selection", {"desk": self.desk_id, **report})
             self.state = SystemState.RUNNING
             self.state_reason = "Inicio manual" if manual else "Inicio automático por horario de mercado"
             self._log("chief", "info", f"Sistema INICIADO ({self.state_reason}). Modo {self.mode_label}", {})
@@ -149,25 +157,45 @@ class TradingSystem:
             self.manual_stop_date = self.calendar.now().date()
             self._log("chief", "error", "KILL SWITCH activado: posiciones cerradas y operación bloqueada por hoy", {})
 
+    async def run_instrument_analysis(self) -> dict:
+        async with self.lock:
+            if not self.feed_ready:
+                hist = await self.feed.connect(self.symbols)
+                self.market.load_history(hist)
+                self.feed_ready = True
+            day_str = str(self.calendar.now().date())
+            report = self.instrument_analyst.select_daily_instruments(self.market, day_label=day_str)
+            self.journal.write("instrument_selection", {"desk": self.desk_id, **report})
+            return report
+
     async def reset(self) -> None:
         async with self.lock:
             if self.state in (SystemState.RUNNING, SystemState.PAUSED):
                 await self._flatten_all("Reinicio del sistema a $1.000.000", urgent=True)
+            if self.loop_task and not self.loop_task.done():
+                self.loop_task.cancel()
             self.trades.clear()
             self.positions.clear()
             self.activity.clear()
             self.decisions.clear()
             self.equity_curve.clear()
+            self.last_gate = {}
+            self.ticks = 0
             self.manual_stop_date = None
             if not self.broker.is_live:
                 from .brokers.paper import PaperBroker
                 self.broker = PaperBroker(self.settings.costs, self.settings.capital_ars)
                 self.execution.broker = self.broker
+            self.feed = self._make_feed()
+            self.market = MarketState(self.symbols)
+            self.feed_ready = False
+            self.portfolio.reset()
+            self.instrument_analyst.reset()
             self.chief.reset_day(self.settings.capital_ars)
             self.state = SystemState.STOPPED
-            self.state_reason = "Reiniciado a cero ($1.000.000)"
+            self.state_reason = f"Reiniciado a cero ({self.settings.currency} ${self.settings.capital_ars:,.0f})"
             self._record_equity()
-            self._log("chief", "info", f"Sistema reiniciado a cero con capital base ${self.settings.capital_ars:,.0f}", {})
+            self._log("chief", "info", f"[{self.desk_id.upper()}] Sistema reiniciado a cero con capital base ${self.settings.capital_ars:,.0f}", {})
 
     async def _flatten_all(self, reason: str, urgent: bool) -> None:
         for pos in list(self.positions.values()):
@@ -183,7 +211,7 @@ class TradingSystem:
             self.positions.pop(pos.symbol, None)
         self.portfolio.on_trade_closed(trade)
         self.chief.on_trade_closed(trade, self.market.minute)
-        self.journal.write("trade", trade)
+        self.journal.write("trade", {"desk": self.desk_id, **to_dict(trade)})
 
     @property
     def mode_label(self) -> str:
@@ -241,8 +269,14 @@ class TradingSystem:
                     self._register_trade(pos, trade)
 
         # 3) nuevas entradas (sólo en vela nueva para no duplicar análisis)
+        if not self.instrument_analyst.last_report.get("executed"):
+            day_str = str(self.calendar.now().date())
+            report = self.instrument_analyst.select_daily_instruments(self.market, day_label=day_str)
+            self.journal.write("instrument_selection", {"desk": self.desk_id, **report})
+
+        allowed = self.instrument_analyst.selected_symbols
         if closed and self.state == SystemState.RUNNING:
-            signals = self.risk.analyze(self.market)
+            signals = self.risk.analyze(self.market, allowed_symbols=allowed)
             for sig in signals[:5]:
                 prop, why = self.portfolio.build_proposal(sig, list(self.positions.values()))
                 if not prop:
@@ -250,8 +284,8 @@ class TradingSystem:
                 d = self.chief.validate(prop, minute=minute, session=session, gate=gate, equity=self.equity,
                                         exposure=self.exposure, entries_enabled=self.state == SystemState.RUNNING,
                                         open_positions=list(self.positions.values()))
-                rec = {**to_dict(d), "sleeve": prop.sleeve, "notes": prop.notes, "confidence": sig.confidence,
-                       "risk_level": sig.risk_level.value}
+                rec = {**to_dict(d), "desk": self.desk_id, "sleeve": prop.sleeve, "notes": prop.notes,
+                       "confidence": sig.confidence, "risk_level": sig.risk_level.value}
                 self.decisions.appendleft(rec)
                 self.journal.write("decision", rec)
                 if not d.approved:
@@ -260,9 +294,9 @@ class TradingSystem:
                 pos = await self.execution.open_position(prop, d.adjusted_quantity or prop.quantity, q, minute)
                 if pos:
                     self.positions[pos.symbol] = pos
-                    self.journal.write("position_open", pos)
+                    self.journal.write("position_open", {"desk": self.desk_id, **to_dict(pos)})
         elif closed:
-            self.risk.analyze(self.market)   # sigue midiendo riesgo aunque esté en pausa
+            self.risk.analyze(self.market, allowed_symbols=allowed)   # sigue midiendo riesgo aunque esté en pausa
         self._record_equity()
 
     def _record_equity(self) -> None:
@@ -289,6 +323,11 @@ class TradingSystem:
             if self.state == SystemState.HALTED:
                 self.state, self.state_reason = SystemState.STOPPED, "Nuevo día: circuit breaker reseteado"
             self.chief.reset_day(self.equity)
+            if self.feed_ready:
+                report = self.instrument_analyst.select_daily_instruments(self.market, day_label=str(today))
+                self.journal.write("instrument_selection", {"desk": self.desk_id, **report})
+            else:
+                self.instrument_analyst.reset()
         self.last_session = self.chief.session(self.simulated).to_dict()
         enforce = not (self.simulated and self.settings.market_hours.ignore_schedule_in_simulation)
         if (self.settings.market_hours.auto_start and st.is_open and self.state == SystemState.STOPPED
@@ -352,6 +391,9 @@ class TradingSystem:
         curve = list(self.equity_curve)
         return {
             "ts": time.time(),
+            "desk_id": self.desk_id,
+            "desk_name": self.settings.desk_name,
+            "currency": self.settings.currency,
             "state": self.state.value, "state_reason": self.state_reason,
             "mode": self.mode_label, "live": self.broker.is_live, "broker": self.broker.name, "feed": self.feed.name,
             "session": self.last_session or self.chief.session(self.simulated).to_dict(),
@@ -386,6 +428,7 @@ class TradingSystem:
                 "max_trades_per_hour": r.max_trades_per_hour,
             },
             "mood": self.chief.mood,
+            "instrument_analysis": self.instrument_analyst.last_report,
             "sleeves": self.portfolio.report(list(self.positions.values())),
             "positions": [{**to_dict(p), "held_min": self.market.minute - p.opened_minute}
                           for p in self.positions.values()],
@@ -394,6 +437,6 @@ class TradingSystem:
             "activity": list(self.activity)[:120],
             "trades": [to_dict(t) for t in reversed(self.trades[-80:])],
             "equity_curve": curve if full_curve else curve[-600:],
-            "agents": [a.describe() for a in (self.chief, self.broker_analyst, self.risk, self.portfolio, self.execution)],
+            "agents": [a.describe() for a in (self.instrument_analyst, self.chief, self.broker_analyst, self.risk, self.portfolio, self.execution)],
             "minute": self.market.minute, "ticks": self.ticks,
         }

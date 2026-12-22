@@ -6,8 +6,9 @@ y a los agentes de trading implementados en `app/agents/`. Las skills detalladas
 ## Jerarquía
 ```
 Analista Jefe de Mercado (chief)  ← poder de veto, supervisión continua, circuit breakers
+├── Analista de Instrumentos (instrument_analyst) ← 1° en ejecutarse al abrir el día (macro + 15 obras)
 ├── Analista de Conexión a Mercados/Brokers (broker_analyst)
-├── Analista de Riesgo 1-5 min (risk_analyst)
+├── Analista de Riesgo 15-60 min (risk_analyst)
 ├── Analista de Múltiples Carteras 80/20 (portfolio_manager)
 └── Analista de Ejecución (execution)
 ```
