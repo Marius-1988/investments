@@ -270,13 +270,14 @@ class ChiefMarketAnalyst(Agent):
             return Decision(p.id, s.symbol, False, self.name, fails)
 
         qty = p.quantity
+        frac = getattr(self.settings, "allow_fractional_qty", False)
         mult = self.mood.get("size_multiplier", 1.0)
         if not is_long_term and self.day.positive_day_protected:
             mult *= 0.5
         if mult < 1.0:
-            qty = math.floor(qty * mult)
-            if qty < 1:
-                return Decision(p.id, s.symbol, False, self.name, ["Tamaño reducido por volatilidad/resguardo < 1 unidad"])
+            qty = round(qty * mult, 4) if frac else math.floor(qty * mult)
+            if (frac and qty < 0.001) or (not frac and qty < 1):
+                return Decision(p.id, s.symbol, False, self.name, ["Tamaño reducido por volatilidad/resguardo < mínimo"])
 
         # Si el día ya está en resguardo positivo, dimensionar para que un Stop Loss NO borre el piso verde
         if not is_long_term and self.day.positive_day_protected:
@@ -284,17 +285,18 @@ class ChiefMarketAnalyst(Agent):
             cushion = equity - self.day.start_equity * (1 + floor)
             unit_loss = (s.entry - s.stop) + s.entry * cost
             if unit_loss > 0:
-                max_qty_safe = math.floor(max(0.0, cushion) / unit_loss)
-                if max_qty_safe < 1:
+                max_qty_safe = round(max(0.0, cushion) / unit_loss, 4) if frac else math.floor(max(0.0, cushion) / unit_loss)
+                if (frac and max_qty_safe < 0.001) or (not frac and max_qty_safe < 1):
                     return Decision(p.id, s.symbol, False, self.name,
                                     [f"Resguardo de día positivo: el riesgo excede el colchón protegido (+{floor:.2%})"])
                 qty = min(qty, max_qty_safe)
 
-        ok = [f"✔ {s.symbol} x{qty} @ {s.entry:,.2f} | SL {s.stop:,.2f} ({(s.stop / s.entry - 1):.2%}) | "
+        qty_str = f"{qty:.4f}" if frac else f"{int(qty)}"
+        ok = [f"✔ {s.symbol} x{qty_str} @ {s.entry:,.2f} | SL {s.stop:,.2f} ({(s.stop / s.entry - 1):.2%}) | "
               f"TP {s.target:,.2f} (+{s.target_pct:.2%}) | B/R {s.reward_risk:.1f} | conf {s.confidence:.2f} | "
               f"cartera {p.sleeve} | régimen {self.mood.get('regime')}"]
         if qty != p.quantity:
-            ok.append(f"Tamaño ajustado {p.quantity}→{qty} por régimen/resguardo")
+            ok.append(f"Tamaño ajustado {p.quantity}→{qty_str} por régimen/resguardo")
         return Decision(p.id, s.symbol, True, self.name, ok, adjusted_quantity=qty)
 
     # ------------------------------------------------------------------ supervisión continua

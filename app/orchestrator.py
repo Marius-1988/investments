@@ -388,6 +388,8 @@ class TradingSystem:
         day_pnl_pct = (day_pnl / d.start_equity) if d.start_equity else 0.0
         tot_pnl = self.equity - self.settings.capital_ars
         tot_pnl_pct = (self.equity / self.settings.capital_ars - 1) if self.settings.capital_ars else 0.0
+        fx = self.settings.fx_rate_ars_per_usd or 1.0
+        cap_base_ars = self.settings.capital_base_ars
         curve = list(self.equity_curve)
         return {
             "ts": time.time(),
@@ -395,6 +397,8 @@ class TradingSystem:
             "desk_name": self.settings.desk_name,
             "strategy_mode": self.settings.strategy_mode,
             "currency": self.settings.currency,
+            "fx_rate": fx,
+            "capital_base_ars": cap_base_ars,
             "state": self.state.value, "state_reason": self.state_reason,
             "mode": self.mode_label, "live": self.broker.is_live, "broker": self.broker.name, "feed": self.feed.name,
             "session": self.last_session or self.chief.session(self.simulated).to_dict(),
@@ -407,12 +411,16 @@ class TradingSystem:
                 "total_pnl_pct": tot_pnl_pct,
                 "pnl": round(day_pnl, 2),
                 "pnl_pct": day_pnl_pct,
+                "equity_ars": round(self.equity * fx, 2),
+                "day_pnl_ars": round(day_pnl * fx, 2),
+                "total_pnl_ars": round(tot_pnl * fx, 2),
                 "realized": round(self.realized, 2), "unrealized": round(self.unrealized, 2),
                 "trades": len(trades), "win_rate": len(wins) / len(trades) if trades else None,
                 "profit_factor": (gw / gl) if gl > 0 else (999.0 if wins else None),
                 "avg_win": gw / len(wins) if wins else 0, "avg_loss": -gl / len(losses) if losses else 0,
                 "exposure": round(self.exposure, 2), "exposure_pct": self.exposure / self.equity if self.equity else 0,
                 "fees": round(sum(t.fees for t in trades), 2),
+                "fees_ars": round(sum(t.fees for t in trades) * fx, 2),
             },
             "risk": {
                 "gate": {k: v for k, v in self.last_gate.items()},

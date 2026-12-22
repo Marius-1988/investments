@@ -104,7 +104,7 @@ class Signal:
 class OrderProposal:
     signal: Signal
     sleeve: str
-    quantity: int
+    quantity: float
     notional: float
     est_round_trip_cost: float
     id: str = field(default_factory=lambda: new_id("PRP"))
@@ -119,7 +119,7 @@ class Decision:
     approved: bool
     agent: str
     reasons: List[str]
-    adjusted_quantity: Optional[int] = None
+    adjusted_quantity: Optional[float] = None
     ts: float = field(default_factory=time.time)
 
 
@@ -127,11 +127,11 @@ class Decision:
 class Order:
     symbol: str
     side: Side
-    quantity: int
+    quantity: float
     limit_price: float
     id: str = field(default_factory=lambda: new_id("ORD"))
     status: str = "NEW"          # NEW | FILLED | PARTIAL | CANCELLED | REJECTED
-    filled_qty: int = 0
+    filled_qty: float = 0.0
     avg_price: float = 0.0
     fees: float = 0.0
     broker_ref: Optional[str] = None
@@ -143,7 +143,7 @@ class Order:
 class Position:
     symbol: str
     side: Side
-    quantity: int
+    quantity: float
     entry_price: float
     stop: float
     target: float
@@ -182,7 +182,7 @@ class Position:
 class Trade:
     symbol: str
     side: Side
-    quantity: int
+    quantity: float
     entry_price: float
     exit_price: float
     sleeve: str

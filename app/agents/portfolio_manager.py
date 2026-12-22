@@ -66,17 +66,25 @@ class MultiPortfolioManager(Agent):
         per_unit_risk = signal.entry - signal.stop + signal.entry * self.settings.costs.round_trip
         if per_unit_risk <= 0:
             return None, "Riesgo por unidad inválido"
-        qty_risk = math.floor(sleeve.capital * r.risk_per_trade_pct / per_unit_risk)
-        qty_cap = math.floor(sleeve.capital * r.max_position_pct_of_sleeve / signal.entry)
-        qty_cash = math.floor(available / (signal.entry * (1 + per_side)))
-        qty = min(qty_risk, qty_cap, qty_cash)
-        if qty < 1:
-            return None, f"{signal.symbol}: tamaño < 1 (riesgo {qty_risk}, tope {qty_cap}, caja {qty_cash})"
+        if getattr(self.settings, "allow_fractional_qty", False):
+            qty_risk = round(sleeve.capital * r.risk_per_trade_pct / per_unit_risk, 4)
+            qty_cap = round(sleeve.capital * r.max_position_pct_of_sleeve / signal.entry, 4)
+            qty_cash = round(available / (signal.entry * (1 + per_side)), 4)
+            qty = round(min(qty_risk, qty_cap, qty_cash), 4)
+            if qty < 0.001 or qty * signal.entry < 1.0:
+                return None, f"{signal.symbol}: tamaño fraccional insuficiente ({qty})"
+        else:
+            qty_risk = math.floor(sleeve.capital * r.risk_per_trade_pct / per_unit_risk)
+            qty_cap = math.floor(sleeve.capital * r.max_position_pct_of_sleeve / signal.entry)
+            qty_cash = math.floor(available / (signal.entry * (1 + per_side)))
+            qty = min(qty_risk, qty_cap, qty_cash)
+            if qty < 1:
+                return None, f"{signal.symbol}: tamaño < 1 (riesgo {qty_risk}, tope {qty_cap}, caja {qty_cash})"
         notional = qty * signal.entry
         prop = OrderProposal(signal=signal, sleeve=sleeve.name, quantity=qty, notional=notional,
                              est_round_trip_cost=notional * self.settings.costs.round_trip)
         binding = min((qty_risk, "riesgo fijo"), (qty_cap, "tope por posición"), (qty_cash, "caja disponible"))[1]
-        prop.notes.append(f"Tamaño limitado por {binding}; riesgo máx ≈ ${qty * per_unit_risk:,.0f}")
+        prop.notes.append(f"Tamaño limitado por {binding}; riesgo máx ≈ ${qty * per_unit_risk:,.2f}")
         return prop, "ok"
 
     def reset(self) -> None:

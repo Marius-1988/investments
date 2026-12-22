@@ -41,7 +41,7 @@ class ExecutionAnalyst(Agent):
         return order.fees or self.settings.costs.fee(order.avg_price * order.filled_qty)
 
     # ------------------------------------------------------------------ entradas
-    async def open_position(self, p: OrderProposal, qty: int, quote: Quote, minute: int) -> Optional[Position]:
+    async def open_position(self, p: OrderProposal, qty: float, quote: Quote, minute: int) -> Optional[Position]:
         s, r = p.signal, self.settings.risk
         if quote.ask > s.entry * (1 + r.max_slippage_pct):
             self.log(f"{s.symbol}: el precio se movió ({quote.ask:,.2f} vs {s.entry:,.2f}); entrada abortada", "warning")
@@ -64,7 +64,8 @@ class ExecutionAnalyst(Agent):
                        initial_stop=round(px - risk_dist, 4), sleeve=p.sleeve, risk_level=s.risk_level,
                        atr=s.atr, opened_minute=minute, entry_fees=self._fees(order), last_price=quote.bid,
                        max_favorable=px)
-        self.log(f"COMPRA {pos.symbol} x{pos.quantity} @ {px:,.2f} | SL {pos.stop:,.2f} | TP {pos.target:,.2f} "
+        q_fmt = f"{pos.quantity:.4f}" if getattr(self.settings, "allow_fractional_qty", False) else f"{int(pos.quantity)}"
+        self.log(f"COMPRA {pos.symbol} x{q_fmt} @ {px:,.2f} | SL {pos.stop:,.2f} | TP {pos.target:,.2f} "
                  f"| {pos.sleeve}", "success")
         return pos
 
@@ -127,6 +128,7 @@ class ExecutionAnalyst(Agent):
                       gross_pnl=round(gross, 2), fees=round(fees, 2), net_pnl=round(gross - fees, 2), reason=reason,
                       opened_at=pos.opened_at, closed_at=time.time(), held_minutes=minute - pos.opened_minute)
         lvl = "success" if trade.net_pnl > 0 else "warning"
-        self.log(f"VENTA {pos.symbol} x{order.filled_qty} @ {order.avg_price:,.2f} [{reason}] "
+        q_fmt = f"{order.filled_qty:.4f}" if getattr(self.settings, "allow_fractional_qty", False) else f"{int(order.filled_qty)}"
+        self.log(f"VENTA {pos.symbol} x{q_fmt} @ {order.avg_price:,.2f} [{reason}] "
                  f"neto ${trade.net_pnl:,.2f}", lvl)
         return trade

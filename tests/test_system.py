@@ -204,8 +204,11 @@ def test_instrument_analyst_runs_first_and_filters_universe():
 
 def test_sp500_separate_portfolio_budget_and_execution():
     sp_settings = S.for_sp500()
-    assert sp_settings.capital_ars == pytest.approx(1_000_000)
+    expected_usd = round(S.sp500.capital_ars / S.sp500.fx_rate_ars_per_usd, 2)
+    assert sp_settings.capital_base_ars == pytest.approx(1_000_000)
+    assert sp_settings.capital_ars == pytest.approx(expected_usd)
     assert sp_settings.currency == "USD"
+    assert sp_settings.allow_fractional_qty is True
     assert any(i.symbol == "SPY" for i in sp_settings.universe)
 
     async def run():
@@ -221,10 +224,12 @@ def test_sp500_separate_portfolio_budget_and_execution():
     sp = asyncio.run(run())
     snap = sp.snapshot()
     assert snap["desk_id"] == "sp500"
-    assert snap["capital"] == pytest.approx(1_000_000)
+    assert snap["capital_base_ars"] == pytest.approx(1_000_000)
+    assert snap["capital"] == pytest.approx(expected_usd)
     assert snap["instrument_analysis"]["executed"] is True
     assert len(snap["instrument_analysis"]["bibliography"]) == 15
     assert snap["kpis"]["equity"] > 0
+    assert snap["kpis"]["equity_ars"] == pytest.approx(snap["kpis"]["equity"] * sp_settings.fx_rate_ars_per_usd, rel=1e-2)
     assert snap["kpis"]["exposure_pct"] <= sp_settings.risk.max_total_exposure_pct + 1e-6
 
 
@@ -271,3 +276,33 @@ def test_sp500_long_term_no_time_stop_and_no_eod_flatten():
                    last_price=590.0, max_favorable=595.0)
     q = Quote(symbol="SPY", bid=590.0, ask=590.5, last=590.0, volume=1000, ts=2000.0)
     assert exec_sp.exit_reason(pos, q, minute=30_000) is None
+
+
+def test_plazo_fijo_galicia_30d_accrual_and_projections():
+    from app.plazo_fijo import FixedDepositSystem
+
+    pf = FixedDepositSystem(S)
+    asyncio.run(pf.start())
+    snap = pf.snapshot()
+    assert snap["desk_id"] == "plazo_fijo"
+    assert snap["capital_base_ars"] == pytest.approx(1_000_000)
+    fd = snap["fixed_deposit"]
+    assert fd["bank"] == "Banco Galicia"
+    assert fd["term_days"] == 30
+    assert fd["tna_pct"] == pytest.approx(18.25)
+    assert fd["daily_interest_ars"] == pytest.approx(500.0)
+    assert fd["cycle_interest_ars"] == pytest.approx(15_000.0)
+    assert snap["kpis"]["day_pnl_ars"] == pytest.approx(500.0)
+    assert snap["kpis"]["equity_ars"] == pytest.approx(1_000_500.0)
+    assert len(fd["projections"]) >= 5
+
+
+def test_byma_expanded_position_cap():
+    assert S.risk.max_position_pct_of_sleeve == pytest.approx(0.45)
+    pm = MultiPortfolioManager(S, noop)
+    # Con $800k en Conservadora y 45% tope, permite hasta $360k por operación (antes $200k)
+    s = sig(symbol="GGAL", level=RiskLevel.MEDIUM, entry=1000.0, atr=3.0)
+    prop, why = pm.build_proposal(s, [])
+    assert prop is not None
+    assert prop.notional > 200_000
+    assert prop.notional <= 800_000 * 0.45 + 1e-6

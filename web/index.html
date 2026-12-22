@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Investments · Multi-Agent Trading Desk</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -32,7 +32,7 @@
   </div>
 </header>
 
-<!-- Pestañas de Carteras Independientes -->
+<!-- Pestañas de las 3 Carteras Independientes ($1.000.000 ARS c/u) -->
 <nav class="desk-tabs" aria-label="Carteras de inversión">
   <div class="tabs-left" id="desk-tabs">
     <button class="desk-tab active" data-desk="byma" id="tab-byma">
@@ -41,7 +41,7 @@
         <span class="badge" id="tab-byma-state">—</span>
       </div>
       <div class="desk-tab-sub">
-        <span>Presupuesto: $1.000.000</span>
+        <span>$1.000.000 ARS</span>
         <span id="tab-byma-pnl">—</span>
       </div>
     </button>
@@ -51,24 +51,82 @@
         <span class="badge" id="tab-sp500-state">—</span>
       </div>
       <div class="desk-tab-sub">
-        <span>Presupuesto: $1.000.000 · Días/Semanas</span>
+        <span id="tab-sp500-fx">$1M ARS → USD MEP</span>
         <span id="tab-sp500-pnl">—</span>
+      </div>
+    </button>
+    <button class="desk-tab" data-desk="plazo_fijo" id="tab-plazo_fijo">
+      <div class="desk-tab-top">
+        <span class="desk-title">🏦 Plazo Fijo 30d · Banco Galicia</span>
+        <span class="badge" id="tab-plazo_fijo-state">—</span>
+      </div>
+      <div class="desk-tab-sub">
+        <span id="tab-pf-tna">$1M ARS · TNA 18,25%</span>
+        <span id="tab-plazo_fijo-pnl">—</span>
       </div>
     </button>
   </div>
   <div class="tabs-right">
-    <div class="combined-summary" id="combined-summary">Carteras separadas · $1M c/u</div>
-    <button id="btn-reset-all" class="btn ghost small-btn" title="Reiniciar ambas carteras desde $1.000.000">🔄 Reiniciar ambas</button>
+    <div class="combined-summary" id="combined-summary">Comparativa viva · 3 carteras ($1M ARS c/u)</div>
+    <button id="btn-reset-all" class="btn ghost small-btn" title="Reiniciar las 3 carteras desde $1.000.000 ARS">🔄 Reiniciar las 3</button>
   </div>
 </nav>
 
 <div id="state-reason" class="reason-bar">—</div>
 
+<!-- Barra compacta de Ranking Vivo entre las 3 Carteras (siempre visible) -->
+<section class="leaderboard-bar" id="leaderboard-bar"></section>
+
 <main class="grid">
   <section class="kpis" id="kpis"></section>
 
-  <!-- Nuevo Panel: Analista de Instrumentos (1er Agente del Día) -->
-  <section class="card span-12" id="instrument-analyst-card">
+  <!-- ====== VISTA DEDICADA: PLAZO FIJO BANCO GALICIA + COMPARATIVA VIVA ====== -->
+  <section class="card span-6 pf-only hidden" id="pf-detail-card">
+    <div class="card-h">
+      <h2>🏦 Certificado Plazo Fijo 30 días · Banco Galicia</h2>
+      <span class="badge RUNNING" id="pf-cycle-badge">Ciclo #1</span>
+    </div>
+    <dl class="kv" id="pf-kv"></dl>
+    <div style="margin-top:12px;">
+      <div class="macro-title">📊 Proyección de Interés Compuesto (Renovación Automática cada 30d)</div>
+      <div class="table-wrap" style="margin-top:6px;">
+        <table id="pf-projections">
+          <thead><tr><th>Horizonte</th><th>Capital Proyectado (ARS)</th><th>Ganancia (ARS)</th><th>Rendimiento %</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="card span-6 pf-only hidden" id="pf-comparison-card">
+    <div class="card-h">
+      <h2>🏆 Comparativa Viva Día a Día ($1.000.000 ARS c/u)</h2>
+      <span class="muted small" id="cmp-leader-lbl">—</span>
+    </div>
+    <div class="table-wrap">
+      <table id="cmp-ranking">
+        <thead>
+          <tr><th>#</th><th>Cartera</th><th>Estrategia</th><th>Equity (ARS)</th><th>Hoy (ARS)</th><th>Total (ARS)</th><th>Total %</th><th>Detalle</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div style="margin-top:12px;">
+      <div class="macro-title">📅 Historial Diario Comparativo (Equity en ARS)</div>
+      <div class="table-wrap" style="margin-top:6px;max-height:180px;">
+        <table id="cmp-history">
+          <thead>
+            <tr><th>Fecha</th><th>Actualizado</th><th>BYMA (ARS)</th><th>S&amp;P 500 (ARS)</th><th>PF Galicia (ARS)</th><th>Líder del Día</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== VISTA TRADING: BYMA y S&P 500 ====== -->
+  <!-- Panel: Analista de Instrumentos (1er Agente del Día) -->
+  <section class="card span-12 trading-only" id="instrument-analyst-card">
     <div class="card-h">
       <div>
         <h2>🧭 Analista de Instrumentos (1° Agente · Apertura del Día)</h2>
@@ -127,7 +185,7 @@
     <div class="chart-wrap"><canvas id="pnl-chart"></canvas></div>
   </section>
 
-  <section class="card span-4">
+  <section class="card span-4 trading-only">
     <div class="card-h"><h2>Ánimo del mercado</h2><span id="regime" class="badge">—</span></div>
     <div class="gauge"><div class="gauge-bar"><div id="mood-needle"></div></div>
       <div class="gauge-labels"><span>Pánico</span><span>Neutral</span><span>Euforia</span></div></div>
@@ -136,50 +194,55 @@
     <ul id="anomalies" class="anomalies"></ul>
   </section>
 
-  <section class="card span-4">
+  <section class="card span-4 pf-only hidden">
+    <div class="card-h"><h2>Actividad Plazo Fijo</h2></div>
+    <div id="pf-activity" class="feed tall"></div>
+  </section>
+
+  <section class="card span-4 trading-only">
     <div class="card-h"><h2>Control de riesgo (Analista Jefe)</h2></div>
     <div id="risk-meters"></div>
     <dl class="kv" id="risk-kv"></dl>
   </section>
 
-  <section class="card span-4">
-    <div class="card-h"><h2 id="sleeves-title">Carteras (80% bajo/medio · 20% alto)</h2></div>
+  <section class="card span-4 trading-only">
+    <div class="card-h"><h2 id="sleeves-title">Sub-carteras (80/20)</h2></div>
     <div class="chart-wrap small-chart"><canvas id="sleeve-chart"></canvas></div>
     <div id="sleeves"></div>
   </section>
 
-  <section class="card span-4">
+  <section class="card span-4 trading-only">
     <div class="card-h"><h2>Agentes (Orden de ejecución)</h2></div>
     <div id="agents"></div>
   </section>
 
-  <section class="card span-12">
+  <section class="card span-12 trading-only">
     <div class="card-h"><h2>Inversiones activas</h2><span class="muted" id="pos-count"></span></div>
     <div class="table-wrap"><table id="positions"><thead><tr>
       <th>Activo</th><th>Cartera</th><th>Riesgo</th><th>Cant.</th><th>Entrada</th><th>Último</th>
       <th>Stop</th><th>Objetivo</th><th>R</th><th>P&amp;L</th><th>Min</th></tr></thead><tbody></tbody></table></div>
   </section>
 
-  <section class="card span-7">
+  <section class="card span-7 trading-only">
     <div class="card-h"><h2 id="assessments-title">Riesgo por activo</h2></div>
     <div class="table-wrap tall"><table id="assessments"><thead><tr>
       <th>Activo</th><th>Hoy</th><th>Precio</th><th>Riesgo</th><th>Score</th><th>Vol 1m%</th><th>ATR%</th>
       <th>Spread%</th><th>RSI</th><th>Tend.</th><th>Señal</th><th>Conf.</th><th>Edge/Costo</th></tr></thead><tbody></tbody></table></div>
   </section>
 
-  <section class="card span-5">
+  <section class="card span-5 trading-only">
     <div class="card-h"><h2>Decisiones del Analista Jefe</h2></div>
     <div id="decisions" class="feed tall"></div>
   </section>
 
-  <section class="card span-7">
+  <section class="card span-7 trading-only">
     <div class="card-h"><h2>Operaciones cerradas</h2></div>
     <div class="table-wrap tall"><table id="trades"><thead><tr>
       <th>Activo</th><th>Cartera</th><th>Cant.</th><th>Entrada</th><th>Salida</th><th>Motivo</th>
       <th>Min</th><th>Costos</th><th>Neto</th></tr></thead><tbody></tbody></table></div>
   </section>
 
-  <section class="card span-5">
+  <section class="card span-5 trading-only">
     <div class="card-h"><h2>Actividad de agentes</h2></div>
     <div id="activity" class="feed tall"></div>
   </section>
@@ -224,6 +287,6 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=3"></script>
+<script src="/static/app.js?v=4"></script>
 </body>
 </html>

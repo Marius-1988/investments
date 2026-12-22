@@ -25,9 +25,9 @@ h3 { margin: 12px 0 6px; }
 .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; padding: 12px 18px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
 .card-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; }
-.span-4 { grid-column: span 4; } .span-5 { grid-column: span 5; } .span-7 { grid-column: span 7; }
+.span-4 { grid-column: span 4; } .span-5 { grid-column: span 5; } .span-6 { grid-column: span 6; } .span-7 { grid-column: span 7; }
 .span-8 { grid-column: span 8; } .span-12 { grid-column: span 12; }
-@media (max-width: 1100px) { .span-4, .span-5, .span-7, .span-8 { grid-column: span 12; } }
+@media (max-width: 1100px) { .span-4, .span-5, .span-6, .span-7, .span-8 { grid-column: span 12; } }
 .kpis { grid-column: span 12; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .kpi .l { color: var(--mut); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
@@ -115,3 +115,13 @@ input { width: 100%; padding: 8px; margin: 4px 0 8px; background: var(--bg); bor
 .bib-card .bib-title { font-weight: 700; font-size: 12px; }
 .bib-card .bib-author { font-size: 11px; color: var(--mut); margin-bottom: 4px; }
 .bib-card .bib-app { font-size: 11px; color: var(--txt); }
+
+/* Barra de Ranking Vivo entre las 3 Carteras */
+.leaderboard-bar { display: flex; align-items: center; gap: 10px; padding: 8px 18px; background: #101726;
+  border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 12px; }
+.lb-title { font-weight: 800; color: var(--acc); letter-spacing: .03em; }
+.lb-chip { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+.lb-chip:hover { border-color: var(--acc); }
+.lb-chip.leader { border-color: var(--ok); background: rgba(25,195,125,.08); }
+.lb-rank { font-weight: 800; color: var(--warn); }

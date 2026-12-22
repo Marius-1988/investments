@@ -40,8 +40,8 @@ portfolios:
     max_open_positions: 1
 
 risk:
-  risk_per_trade_pct: 0.0035      # máx. 0.35% del capital arriesgado por operación (resguardo de capital)
-  max_position_pct_of_sleeve: 0.25
+  risk_per_trade_pct: 0.0055      # máx. 0.55% de la sub-cartera arriesgado por operación (~$340k-$360k por ticket)
+  max_position_pct_of_sleeve: 0.45 # hasta 45% de la sub-cartera por posición (permite invertir hasta ~$810k del $1M)
   stop_atr_mult: 3.0              # stop loss = entrada - 3.0 * ATR (evita sacudidas de 2-9 min)
   take_profit_rr: 2.5             # take profit = 2.5 x riesgo (1 ganadora cubre >2 perdedoras + costos)
   trailing_atr_mult: 2.2          # trailing stop con holgura de 2.2 ATR
@@ -50,11 +50,11 @@ risk:
   min_target_pct: 0.020           # objetivo mínimo bruto de 2.0% (~5.8x los costos ida+vuelta)
   max_holding_minutes: 120        # ventana intradiaria óptima: 30-120 minutos (evita desgaste por fees)
   min_holding_minutes: 30
-  daily_max_loss_pct: 0.010       # circuit breaker más estricto: -1.0% en el día => cierra todo y frena
+  daily_max_loss_pct: 0.012       # circuit breaker: -1.2% en el día => cierra todo y frena
   daily_profit_lock_pct: 0.025    # +2.5% en el día => bloquea nuevas entradas y asegura ganancia
   positive_day_protect_trigger_pct: 0.004  # desde +0.40% neto activa modo resguardo de día positivo
   positive_day_floor_pct: 0.001   # piso positivo protegido (+0.10%): intenta cerrar el día en verde
-  max_daily_fees_pct: 0.004       # presupuesto máximo diario en comisiones (0.40% del capital)
+  max_daily_fees_pct: 0.006       # presupuesto máximo diario en comisiones (0.60% del capital)
   max_trades_per_day: 6           # máx 6 operaciones por día (prioriza calidad sobre cantidad)
   max_drawdown_pct: 0.025         # caída máxima desde el pico intradiario de equity
   max_consecutive_losses: 2
@@ -108,13 +108,15 @@ universe:
 
 # =====================================================================
 #  Cartera S&P 500 – LARGO PLAZO (Compra en mínimos · retiene días/semanas)
-#  Presupuesto separado de $1.000.000
+#  Presupuesto separado de $1.000.000 ARS convertido a USD MEP
 # =====================================================================
 sp500:
   name: "Cartera S&P 500 (Largo Plazo)"
   strategy_mode: "long_term"      # NO intradiario: compra en puntas bajas y retiene días/semanas
   currency: "USD"
-  capital: 1000000
+  capital_ars: 1000000            # $1.000.000 ARS convertidos a dólares al TC MEP
+  fx_rate_ars_per_usd: 1665.0     # Dólar MEP de referencia ($1.665 ARS/USD -> US$ 600,60)
+  allow_fractional_qty: true      # permite operar fracciones de acciones/ETF en USD
   ticker_suffix: ""
   market_hours:
     timezone: America/New_York
@@ -179,3 +181,15 @@ sp500:
     - {symbol: NVDA,  sector: SEMICONDUCTORES,  asset_class: EQUITY, static_risk: HIGH,   sim_price: 138, sim_vol: 0.0034, moat_score: 92, valuation_score: 64}
     - {symbol: META,  sector: COMUNICACIONES,   asset_class: EQUITY, static_risk: HIGH,   sim_price: 595, sim_vol: 0.0029, moat_score: 88, valuation_score: 75}
     - {symbol: TSLA,  sector: AUTOMOTRIZ_TECH,  asset_class: EQUITY, static_risk: HIGH,   sim_price: 340, sim_vol: 0.0039, moat_score: 76, valuation_score: 55}
+
+# =====================================================================
+#  Cartera Plazo Fijo 30 días – Banco Galicia ($1.000.000 ARS)
+#  Referencia libre de volatilidad para comparativa viva día a día
+# =====================================================================
+plazo_fijo:
+  name: "Plazo Fijo 30d · Banco Galicia"
+  bank: "Banco Galicia"
+  capital_ars: 1000000
+  tna: 0.1825                     # 18.25% TNA vigente Banco Galicia (canales digitales, 30 días)
+  term_days: 30
+  auto_renew: true

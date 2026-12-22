@@ -1,21 +1,26 @@
-/* Dashboard en vivo – multi-cartera (BYMA + S&P 500) con conexión WebSocket y fallback a polling */
+/* Dashboard en vivo – 3 carteras independientes (BYMA + S&P 500 + Plazo Fijo Galicia) */
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
 const fmt = (n, d = 2) => (n === null || n === undefined || Number.isNaN(n)) ? "—" :
   Number(n).toLocaleString("es-AR", { minimumFractionDigits: d, maximumFractionDigits: d });
-const money = (n) => (n === null || n === undefined) ? "—" : "$ " + fmt(n, 2);
+const money = (n, cur = "ARS") => (n === null || n === undefined) ? "—" : (cur === "USD" ? "US$ " : "$ ") + fmt(n, 2);
+const moneyArs = (n) => money(n, "ARS");
 const pct = (n, d = 2) => (n === null || n === undefined) ? "—" : fmt(n * 100, d) + "%";
 const cls = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "");
 const time = (ts) => new Date(ts * 1000).toLocaleTimeString("es-AR");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtQty = (q) => Number.isInteger(q) ? String(q) : fmt(q, 4);
 
 const SLEEVE_LABELS = {
   byma: { conservative: "Conservadora", aggressive: "Agresiva" },
   sp500: { conservative: "Core S&P 500", aggressive: "Táctica S&P 500" },
+  plazo_fijo: { plazo_fijo: "Plazo Fijo 30d" },
 };
 
 let pnlChart, sleeveChart;
 let activeDesk = "byma";
 let allDesks = {};
+let comparisonData = null;
 let lastBib = [];
 
 function sleeveName(deskId, key) {
@@ -48,22 +53,21 @@ function initCharts() {
   });
 }
 
-function renderTabs() {
-  let totalCap = 0;
-  let totalDayPnl = 0;
-  let totalTrades = 0;
+function renderTabsAndLeaderboard() {
+  let totalCapArs = 0;
+  let totalDayPnlArs = 0;
 
-  ["byma", "sp500"].forEach((id) => {
+  ["byma", "sp500", "plazo_fijo"].forEach((id) => {
     const d = allDesks[id];
     const btn = $(`#tab-${id}`);
     if (btn) btn.classList.toggle("active", id === activeDesk);
     if (!d) return;
     const k = d.kpis || {};
-    const dayPnl = k.day_pnl ?? k.pnl ?? 0;
+    const capArs = d.capital_base_ars || d.capital || 1000000;
+    const dayPnlArs = k.day_pnl_ars ?? k.day_pnl ?? 0;
     const dayPct = k.day_pnl_pct ?? k.pnl_pct ?? 0;
-    totalCap += d.capital || 0;
-    totalDayPnl += dayPnl;
-    totalTrades += k.trades || 0;
+    totalCapArs += capArs;
+    totalDayPnlArs += dayPnlArs;
 
     const stEl = $(`#tab-${id}-state`);
     if (stEl) {
@@ -72,14 +76,41 @@ function renderTabs() {
     }
     const pnlEl = $(`#tab-${id}-pnl`);
     if (pnlEl) {
-      pnlEl.className = cls(dayPnl);
-      pnlEl.textContent = `Hoy: ${money(dayPnl)} (${pct(dayPct, 2)}) · ${k.trades || 0} ops`;
+      pnlEl.className = cls(dayPnlArs);
+      pnlEl.textContent = `Hoy: ${moneyArs(dayPnlArs)} (${pct(dayPct, 2)})`;
+    }
+    if (id === "sp500" && $("#tab-sp500-fx")) {
+      $("#tab-sp500-fx").textContent = `$1M ARS → US$ ${fmt(d.capital, 2)} (MEP $${fmt(d.fx_rate, 0)})`;
+    }
+    if (id === "plazo_fijo" && $("#tab-pf-tna") && d.fixed_deposit) {
+      $("#tab-pf-tna").textContent = `$1M ARS · TNA ${fmt(d.fixed_deposit.tna_pct, 2)}%`;
     }
   });
 
   const sumEl = $("#combined-summary");
   if (sumEl && Object.keys(allDesks).length) {
-    sumEl.innerHTML = `Total 2 carteras: <b>${money(totalCap)}</b> · P&amp;L Hoy: <b class="${cls(totalDayPnl)}">${money(totalDayPnl)}</b> · ${totalTrades} ops`;
+    sumEl.innerHTML = `Total 3 carteras: <b>${moneyArs(totalCapArs)}</b> · P&amp;L Hoy: <b class="${cls(totalDayPnlArs)}">${moneyArs(totalDayPnlArs)}</b>`;
+  }
+
+  // Ranking vivo en barra superior
+  const lb = $("#leaderboard-bar");
+  if (lb && comparisonData && comparisonData.ranking) {
+    const medals = ["🥇", "🥈", "🥉"];
+    lb.innerHTML = `<span class="lb-title">🏆 COMPARATIVA VIVA ($1M ARS c/u):</span>` +
+      comparisonData.ranking.map((r, i) => `
+        <div class="lb-chip ${i === 0 ? "leader" : ""}" data-jump-desk="${r.desk_id}">
+          <span class="lb-rank">${medals[i] || "#" + r.rank}</span>
+          <b>${esc(r.name)}</b>
+          <span>${moneyArs(r.equity_ars)}</span>
+          <span class="${cls(r.total_pnl_ars)}">(${r.total_pnl_ars >= 0 ? "+" : ""}${moneyArs(r.total_pnl_ars)} · ${pct(r.total_pnl_pct, 2)})</span>
+        </div>`).join("");
+    lb.querySelectorAll("[data-jump-desk]").forEach((el) => {
+      el.addEventListener("click", () => {
+        activeDesk = el.dataset.jumpDesk;
+        renderTabsAndLeaderboard();
+        renderDesk(allDesks[activeDesk]);
+      });
+    });
   }
 }
 
@@ -139,15 +170,77 @@ function renderInstrumentAnalyst(s) {
   }).join("") || `<tr><td colspan="11" class="muted">Iniciá la cartera para ejecutar el análisis diario de instrumentos…</td></tr>`;
 }
 
+function renderFixedDeposit(s) {
+  const fd = s.fixed_deposit || {};
+  $("#pf-cycle-badge").textContent = `Ciclo #${fd.cycle_number || 1} · Día ${fd.days_in_cycle || 0}/${fd.term_days || 30}`;
+  const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString("es-AR") : "—";
+  $("#pf-kv").innerHTML = [
+    ["Banco / Producto", `${esc(fd.bank || "Banco Galicia")} · ${esc(fd.product || "PF 30d")}`],
+    ["Capital invertido ciclo actual", moneyArs(fd.principal_ars)],
+    ["TNA (Tasa Nominal Anual)", `${fmt(fd.tna_pct, 2)}%`],
+    ["TEM (Rendimiento 30 días)", `${fmt(fd.tem_30d_pct, 3)}%`],
+    ["TEA (Anual efectiva c/renovación)", `${fmt(fd.tea_pct, 2)}%`],
+    ["Interés diario devengado", `+${moneyArs(fd.daily_interest_ars)} / día`],
+    ["Interés al vencimiento (30d)", `+${moneyArs(fd.cycle_interest_ars)}`],
+    ["Devengado acumulado ciclo actual", `+${moneyArs(fd.accrued_interest_ars)}`],
+    ["Fecha constitución / Vencimiento", `${fmtDate(fd.cycle_started_at)} → ${fmtDate(fd.maturity_at)}`],
+    ["Días restantes del ciclo", `${fd.days_remaining ?? 30} días`],
+    ["Renovación automática", fd.auto_renew ? "SÍ (capital + intereses)" : "NO"],
+  ].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("");
+
+  $("#pf-projections tbody").innerHTML = (fd.projections || []).map((p) => `
+    <tr>
+      <td><b>${esc(p.label)}</b></td>
+      <td>${moneyArs(p.equity_ars)}</td>
+      <td class="pos">+${moneyArs(p.gain_ars)}</td>
+      <td class="pos">+${fmt(p.gain_pct, 2)}%</td>
+    </tr>`).join("");
+
+  if (comparisonData) {
+    const leader = comparisonData.leader;
+    $("#cmp-leader-lbl").textContent = leader ? `Líder actual: ${leader.name} (${pct(leader.total_pnl_pct, 2)})` : "—";
+    $("#cmp-ranking tbody").innerHTML = (comparisonData.ranking || []).map((r) => `
+      <tr>
+        <td><b>#${r.rank}</b></td>
+        <td><b>${esc(r.name)}</b></td>
+        <td>${esc(r.strategy)}</td>
+        <td><b>${moneyArs(r.equity_ars)}</b></td>
+        <td class="${cls(r.day_pnl_ars)}">${moneyArs(r.day_pnl_ars)}</td>
+        <td class="${cls(r.total_pnl_ars)}">${moneyArs(r.total_pnl_ars)}</td>
+        <td class="${cls(r.total_pnl_pct)}"><b>${pct(r.total_pnl_pct, 2)}</b></td>
+        <td class="thesis-cell">${esc(r.extra)}</td>
+      </tr>`).join("");
+
+    $("#cmp-history tbody").innerHTML = (comparisonData.daily_history || []).map((h) => `
+      <tr>
+        <td><b>${esc(h.date)}</b></td>
+        <td>${esc(h.updated_at)}</td>
+        <td class="${cls(h.byma_pnl_pct)}">${moneyArs(h.byma_equity_ars)} (${pct(h.byma_pnl_pct, 2)})</td>
+        <td class="${cls(h.sp500_pnl_pct)}">${moneyArs(h.sp500_equity_ars)} (${pct(h.sp500_pnl_pct, 2)})</td>
+        <td class="${cls(h.pf_pnl_pct)}">${moneyArs(h.pf_equity_ars)} (${pct(h.pf_pnl_pct, 2)})</td>
+        <td><b>${esc(h.leader_name)}</b></td>
+      </tr>`).join("") || `<tr><td colspan="6" class="muted">Registrando primer día…</td></tr>`;
+  }
+
+  $("#pf-activity").innerHTML = (s.activity || []).map((a) => `<div class="item ${a.level}"><div class="meta">${time(a.ts)} · ${esc(a.agent)}</div>${esc(a.msg)}</div>`).join("") || `<div class="muted">Sin actividad aún</div>`;
+}
+
 function renderDesk(s) {
   if (!s) return;
   const deskId = s.desk_id || activeDesk;
   const cur = s.currency || "ARS";
+  const isPF = deskId === "plazo_fijo" || s.strategy_mode === "fixed_deposit";
+  const isUSD = cur === "USD" && (s.fx_rate || 1) > 1;
+
+  // Toggle visibility between Trading view and Plazo Fijo view
+  $$(".trading-only").forEach((el) => el.classList.toggle("hidden", isPF));
+  $$(".pf-only").forEach((el) => el.classList.toggle("hidden", !isPF));
 
   // header
   const deskLabel = s.desk_name || deskId.toUpperCase();
+  const fxNote = isUSD ? ` · TC MEP $${fmt(s.fx_rate, 0)} ($1M ARS → US$ ${fmt(s.capital, 2)})` : "";
   $("#mode").innerHTML = (s.live ? `<span class="badge live">LIVE · DINERO REAL</span> ${esc(s.broker)}` : esc(s.mode)) +
-    ` · <b>${esc(deskLabel)}</b> (${esc(cur)})`;
+    ` · <b>${esc(deskLabel)}</b>${esc(fxNote)}`;
   $("#state-badge").className = "badge " + s.state; $("#state-badge").textContent = s.state;
   const ses = s.session || {};
   $("#session-badge").className = "badge " + (ses.phase || ""); $("#session-badge").textContent = ses.phase || "—";
@@ -162,6 +255,7 @@ function renderDesk(s) {
   $("#btn-pause").disabled = st !== "RUNNING";
   $("#btn-resume").disabled = st !== "PAUSED";
   $("#btn-stop").disabled = st === "STOPPED";
+  $("#btn-broker").disabled = isPF;
 
   // KPIs
   const k = s.kpis;
@@ -169,34 +263,77 @@ function renderDesk(s) {
   const dayPnlPct = k.day_pnl_pct ?? k.pnl_pct;
   const totPnl = k.total_pnl ?? (k.equity - s.capital);
   const totPnlPct = k.total_pnl_pct ?? (s.capital ? (k.equity / s.capital - 1) : 0);
-  const kp = [
-    [`Equity (${cur})`, money(k.equity), ""],
-    ["P&L Hoy (Día)", money(dayPnl), cls(dayPnl)],
-    ["P&L Hoy %", pct(dayPnlPct, 2), cls(dayPnl)],
-    ["P&L Acumulado", money(totPnl), cls(totPnl)],
-    ["P&L Acum. %", pct(totPnlPct, 2), cls(totPnl)],
-    ["Realizado", money(k.realized), cls(k.realized)],
-    ["No realizado", money(k.unrealized), cls(k.unrealized)],
-    ["Operaciones", k.trades, ""],
-    ["Win rate", k.win_rate == null ? "—" : pct(k.win_rate, 1), ""],
-    ["Profit factor", k.profit_factor == null ? "—" : (k.profit_factor >= 999 ? "∞" : fmt(k.profit_factor)), k.profit_factor >= 1 ? "pos" : k.profit_factor == null ? "" : "neg"],
-    ["Exposición", pct(k.exposure_pct, 1), ""],
-    ["Costos pagados", money(k.fees), "neg"],
-  ];
+
+  let kp;
+  if (isPF) {
+    const fd = s.fixed_deposit || {};
+    kp = [
+      ["Equity Total (ARS)", moneyArs(k.equity_ars), ""],
+      ["Interés Diario (ARS)", `+${moneyArs(k.day_pnl_ars)}`, "pos"],
+      ["Rendimiento Día %", pct(dayPnlPct, 3), "pos"],
+      ["Devengado Ciclo 30d", `+${moneyArs(fd.accrued_interest_ars)}`, "pos"],
+      ["Interés a 30 días", `+${moneyArs(fd.cycle_interest_ars)}`, "pos"],
+      ["TNA Banco Galicia", `${fmt(fd.tna_pct, 2)}%`, ""],
+      ["TEM (30 días)", `${fmt(fd.tem_30d_pct, 2)}%`, ""],
+      ["TEA Anual", `${fmt(fd.tea_pct, 2)}%`, "pos"],
+      ["Realizado (Renov.)", moneyArs(k.realized), cls(k.realized)],
+      ["Costos / Comisiones", moneyArs(0), ""],
+    ];
+  } else if (isUSD) {
+    kp = [
+      ["Equity (ARS equiv.)", moneyArs(k.equity_ars), ""],
+      ["Equity (USD)", money(k.equity, "USD"), ""],
+      ["P&L Hoy (ARS)", moneyArs(k.day_pnl_ars), cls(k.day_pnl_ars)],
+      ["P&L Hoy (USD)", money(dayPnl, "USD"), cls(dayPnl)],
+      ["P&L Hoy %", pct(dayPnlPct, 2), cls(dayPnl)],
+      ["P&L Acum. (ARS)", moneyArs(k.total_pnl_ars), cls(k.total_pnl_ars)],
+      ["Realizado (USD)", money(k.realized, "USD"), cls(k.realized)],
+      ["No realizado (USD)", money(k.unrealized, "USD"), cls(k.unrealized)],
+      ["Operaciones", k.trades, ""],
+      ["Win rate", k.win_rate == null ? "—" : pct(k.win_rate, 1), ""],
+      ["Exposición", pct(k.exposure_pct, 1), ""],
+      ["Costos (USD)", money(k.fees, "USD"), "neg"],
+    ];
+  } else {
+    kp = [
+      ["Equity (ARS)", moneyArs(k.equity), ""],
+      ["P&L Hoy (Día)", moneyArs(dayPnl), cls(dayPnl)],
+      ["P&L Hoy %", pct(dayPnlPct, 2), cls(dayPnl)],
+      ["P&L Acumulado", moneyArs(totPnl), cls(totPnl)],
+      ["P&L Acum. %", pct(totPnlPct, 2), cls(totPnl)],
+      ["Realizado", moneyArs(k.realized), cls(k.realized)],
+      ["No realizado", moneyArs(k.unrealized), cls(k.unrealized)],
+      ["Operaciones", k.trades, ""],
+      ["Win rate", k.win_rate == null ? "—" : pct(k.win_rate, 1), ""],
+      ["Profit factor", k.profit_factor == null ? "—" : (k.profit_factor >= 999 ? "∞" : fmt(k.profit_factor)), k.profit_factor >= 1 ? "pos" : k.profit_factor == null ? "" : "neg"],
+      ["Exposición", pct(k.exposure_pct, 1), ""],
+      ["Costos pagados", moneyArs(k.fees), "neg"],
+    ];
+  }
   $("#kpis").innerHTML = kp.map(([l, v, c]) => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`).join("");
+
+  // P&L chart (siempre en moneda nativa del desk o ARS en PF)
+  const curve = s.equity_curve || [];
+  pnlChart.data.labels = curve.map((p) => time(p.ts));
+  pnlChart.data.datasets[0].data = curve.map((p) => isPF ? p.total_pnl : p.pnl);
+  pnlChart.data.datasets[1].data = curve.map((p) => p.realized);
+  pnlChart.data.datasets[2].data = curve.map((p) => p.unrealized);
+  const last = curve[curve.length - 1];
+  pnlChart.data.datasets[0].borderColor = isPF ? "#19c37d" : (last && last.pnl < 0 ? "#ff4d5e" : "#4f8cff");
+  pnlChart.update();
+  $("#pnl-label").textContent = isPF
+    ? `${deskLabel} · Capital ${moneyArs(s.capital)} · Día ${s.minute}`
+    : isUSD
+      ? `${deskLabel} · $1M ARS → ${money(s.capital, "USD")} (MEP $${fmt(s.fx_rate, 0)}) · min ${s.minute}`
+      : `${deskLabel} · Capital ${moneyArs(s.capital)} · minuto ${s.minute}`;
+
+  if (isPF) {
+    renderFixedDeposit(s);
+    return;
+  }
 
   // Instrument Analyst panel
   renderInstrumentAnalyst(s);
-
-  // P&L chart
-  const curve = s.equity_curve || [];
-  pnlChart.data.labels = curve.map((p) => time(p.ts));
-  pnlChart.data.datasets[0].data = curve.map((p) => p.pnl);
-  pnlChart.data.datasets[1].data = curve.map((p) => p.realized);
-  pnlChart.data.datasets[2].data = curve.map((p) => p.unrealized);
-  const last = curve[curve.length - 1]; pnlChart.data.datasets[0].borderColor = last && last.pnl < 0 ? "#ff4d5e" : "#4f8cff";
-  pnlChart.update();
-  $("#pnl-label").textContent = `${deskLabel} · Capital ${money(s.capital)} ${cur} · minuto ${s.minute}`;
 
   // Mood
   const m = s.mood || {};
@@ -231,7 +368,7 @@ function renderDesk(s) {
   $("#risk-meters").innerHTML =
     meter("Límite de pérdida diaria", g.daily_loss_used, `${pct(Math.min(0, g.day_pnl_pct || 0))} / -${pct(L.daily_max_loss_pct)}`) +
     meter("Drawdown intradiario", g.drawdown_used, `${pct(g.drawdown_pct || 0)} / ${pct(L.max_drawdown_pct)}`) +
-    meter("Presupuesto comisiones hoy", g.daily_fees_used, `${money(g.daily_fees || 0)} / ${pct(L.max_daily_fees_pct || 0.004)}`) +
+    meter("Presupuesto comisiones hoy", g.daily_fees_used, `${money(g.daily_fees || 0, cur)} / ${pct(L.max_daily_fees_pct || 0.006)}`) +
     meter("Operaciones hoy / límite", tradesToday / maxDayTrades, `${tradesToday} / ${maxDayTrades} (hora: ${r.trades_last_hour}/${r.max_trades_per_hour})`) +
     meter("Exposición", (k.exposure_pct || 0) / L.max_total_exposure_pct, `${pct(k.exposure_pct, 1)} / ${pct(L.max_total_exposure_pct, 0)}`);
   $("#risk-kv").innerHTML = [
@@ -247,8 +384,8 @@ function renderDesk(s) {
 
   // Sleeves
   $("#sleeves-title").textContent = deskId === "sp500"
-    ? "Sub-carteras S&P 500 (80% Core · 20% Táctica)"
-    : "Sub-carteras BYMA (80% Conservadora · 20% Agresiva)";
+    ? "Sub-carteras S&P 500 (80% Core · 20% Táctica · USD)"
+    : "Sub-carteras BYMA (80% Conservadora · 20% Agresiva · 45% máx/pos)";
   const total = s.sleeves.reduce((a, x) => a + x.capital, 0) || 1;
   sleeveChart.data.labels = s.sleeves.map((x) => sleeveName(deskId, x.name));
   sleeveChart.data.datasets[0].data = s.sleeves.map((x) => x.target_weight * 100);
@@ -256,8 +393,8 @@ function renderDesk(s) {
   sleeveChart.data.datasets[2].data = s.sleeves.map((x) => x.share_of_invested * 100);
   sleeveChart.update();
   $("#sleeves").innerHTML = s.sleeves.map((x) => `<div class="sleeve"><b>${sleeveName(deskId, x.name)}</b> (${x.allowed_risk.join("/")}) ·
-    capital ${money(x.capital)} · invertido ${money(x.invested)} (${pct(x.utilization, 1)}) · posiciones ${x.open_positions}/${x.max_open_positions} ·
-    realizado <span class="${cls(x.realized_pnl)}">${money(x.realized_pnl)}</span> · win ${x.win_rate == null ? "—" : pct(x.win_rate, 0)}</div>`).join("");
+    capital ${money(x.capital, cur)} · invertido ${money(x.invested, cur)} (${pct(x.utilization, 1)}) · posiciones ${x.open_positions}/${x.max_open_positions} ·
+    realizado <span class="${cls(x.realized_pnl)}">${money(x.realized_pnl, cur)}</span> · win ${x.win_rate == null ? "—" : pct(x.win_rate, 0)}</div>`).join("");
 
   // Agents
   $("#agents").innerHTML = s.agents.map((a, idx) => `<div class="agent"><b>${idx + 1}. ${esc(a.title)}</b><p>${esc(a.mission)}</p></div>`).join("");
@@ -265,9 +402,9 @@ function renderDesk(s) {
   // Positions
   $("#pos-count").textContent = `${s.positions.length} abiertas`;
   $("#positions tbody").innerHTML = s.positions.map((p) => `<tr><td><b>${p.symbol}</b></td><td>${sleeveName(deskId, p.sleeve)}</td>
-    <td class="lvl ${p.risk_level}">${p.risk_level}</td><td>${p.quantity}</td><td>${fmt(p.entry_price)}</td><td>${fmt(p.last_price)}</td>
+    <td class="lvl ${p.risk_level}">${p.risk_level}</td><td>${fmtQty(p.quantity)}</td><td>${fmt(p.entry_price)}</td><td>${fmt(p.last_price)}</td>
     <td>${fmt(p.stop)}</td><td>${fmt(p.target)}</td><td class="${cls(p.r_multiple)}">${fmt(p.r_multiple)}</td>
-    <td class="${cls(p.unrealized_pnl)}">${money(p.unrealized_pnl)}</td><td>${p.held_min}</td></tr>`).join("") ||
+    <td class="${cls(p.unrealized_pnl)}">${money(p.unrealized_pnl, cur)}</td><td>${p.held_min}</td></tr>`).join("") ||
     `<tr><td colspan="11" class="muted">Sin posiciones abiertas</td></tr>`;
 
   // Assessments
@@ -291,8 +428,8 @@ function renderDesk(s) {
 
   // Trades
   $("#trades tbody").innerHTML = (s.trades || []).map((t) => `<tr><td><b>${t.symbol}</b></td><td>${sleeveName(deskId, t.sleeve)}</td>
-    <td>${t.quantity}</td><td>${fmt(t.entry_price)}</td><td>${fmt(t.exit_price)}</td><td>${esc(t.reason)}</td><td>${t.held_minutes}</td>
-    <td>${money(t.fees)}</td><td class="${cls(t.net_pnl)}">${money(t.net_pnl)}</td></tr>`).join("") ||
+    <td>${fmtQty(t.quantity)}</td><td>${fmt(t.entry_price)}</td><td>${fmt(t.exit_price)}</td><td>${esc(t.reason)}</td><td>${t.held_minutes}</td>
+    <td>${money(t.fees, cur)}</td><td class="${cls(t.net_pnl)}">${money(t.net_pnl, cur)}</td></tr>`).join("") ||
     `<tr><td colspan="9" class="muted">Sin operaciones cerradas</td></tr>`;
 
   // Activity
@@ -302,31 +439,33 @@ function renderDesk(s) {
 function handlePayload(payload) {
   if (payload && payload.desks) {
     allDesks = payload.desks;
+    if (payload.comparison) comparisonData = payload.comparison;
   } else if (payload && payload.kpis) {
     allDesks[payload.desk_id || "byma"] = payload;
   }
-  renderTabs();
+  renderTabsAndLeaderboard();
   renderDesk(allDesks[activeDesk] || Object.values(allDesks)[0]);
 }
 
-document.querySelectorAll(".desk-tab").forEach((btn) => {
+$$(".desk-tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     activeDesk = btn.dataset.desk;
-    renderTabs();
+    renderTabsAndLeaderboard();
     renderDesk(allDesks[activeDesk]);
   });
 });
 
 async function control(action, deskOverride = null) {
   const targetDesk = deskOverride || activeDesk;
-  const label = targetDesk === "all" ? "AMBAS carteras" : (targetDesk === "sp500" ? "Cartera S&P 500" : "Cartera BYMA");
+  const names = { all: "LAS 3 CARTERAS", byma: "Cartera BYMA", sp500: "Cartera S&P 500", plazo_fijo: "Plazo Fijo Galicia" };
+  const label = names[targetDesk] || targetDesk;
   if (action === "kill" && !confirm(`KILL SWITCH (${label}): se cierran TODAS las posiciones y se bloquea la operación por hoy. ¿Confirmás?`)) return;
-  if (action === "stop" && !confirm(`Detener (${label}): se cierran las posiciones abiertas y se apaga el agente. ¿Confirmás?`)) return;
-  if (action === "reset" && !confirm(`Reiniciar (${label}): se resetea el día de prueba desde $1.000.000. ¿Confirmás?`)) return;
+  if (action === "stop" && !confirm(`Detener (${label}): se cierran las posiciones abiertas y se apaga la cartera. ¿Confirmás?`)) return;
+  if (action === "reset" && !confirm(`Reiniciar (${label}): se resetea el día de prueba desde $1.000.000 ARS. ¿Confirmás?`)) return;
   await fetch(`/api/control/${action}?desk=${encodeURIComponent(targetDesk)}`, { method: "POST" });
   refresh();
 }
-document.querySelectorAll("[data-action]").forEach((b) => b.addEventListener("click", () => control(b.dataset.action)));
+$$("[data-action]").forEach((b) => b.addEventListener("click", () => control(b.dataset.action)));
 $("#btn-reset-all").addEventListener("click", () => control("reset", "all"));
 
 /* ------------------------- Modal Bibliografía ------------------------- */
@@ -367,7 +506,7 @@ async function openBroker() {
       <ul>${b.pros.map((p) => `<li class="pos">${esc(p)}</li>`).join("")}${b.cons.map((c) => `<li class="neg">${esc(c)}</li>`).join("")}</ul></div>
     <div><div class="score">${b.score}</div>${b.adapter ? `<button class="btn ok" data-broker="${b.id}">Seleccionar</button>` : '<span class="small muted">Sin adaptador</span>'}</div>
   </div>`).join("");
-  document.querySelectorAll("[data-broker]").forEach((btn) => btn.addEventListener("click", () => selectBroker(btn.dataset.broker)));
+  $$("[data-broker]").forEach((btn) => btn.addEventListener("click", () => selectBroker(btn.dataset.broker)));
   $("#broker-form").classList.add("hidden");
   $("#broker-modal").classList.remove("hidden");
 }

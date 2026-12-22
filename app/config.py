@@ -36,8 +36,8 @@ class Portfolios(BaseModel):
 
 
 class RiskCfg(BaseModel):
-    risk_per_trade_pct: float = 0.0035
-    max_position_pct_of_sleeve: float = 0.25
+    risk_per_trade_pct: float = 0.0055
+    max_position_pct_of_sleeve: float = 0.45
     stop_atr_mult: float = 3.0
     take_profit_rr: float = 2.5
     trailing_atr_mult: float = 2.2
@@ -46,11 +46,11 @@ class RiskCfg(BaseModel):
     min_target_pct: float = 0.020
     max_holding_minutes: int = 120     # 0 = sin límite de tiempo (largo plazo)
     min_holding_minutes: int = 30
-    daily_max_loss_pct: float = 0.010
+    daily_max_loss_pct: float = 0.012
     daily_profit_lock_pct: float = 0.025
     positive_day_protect_trigger_pct: float = 0.004   # al ganar +0.40% neto en el día, activa piso positivo
     positive_day_floor_pct: float = 0.001             # piso mínimo protegido (+0.10%): intenta cerrar siempre en verde
-    max_daily_fees_pct: float = 0.004                 # tope de comisiones diarias (0.40% del capital)
+    max_daily_fees_pct: float = 0.006                 # tope de comisiones diarias (0.60% del capital)
     max_trades_per_day: int = 6                       # tope diario de operaciones (evita desgaste por fees)
     max_drawdown_pct: float = 0.025
     max_consecutive_losses: int = 2
@@ -113,7 +113,9 @@ class SP500Cfg(BaseModel):
     name: str = "Cartera S&P 500 (Largo Plazo)"
     strategy_mode: Literal["intraday", "long_term"] = "long_term"
     currency: str = "USD"
-    capital: float = 1_000_000
+    capital_ars: float = 1_000_000          # presupuesto inicial en PESOS argentinos
+    fx_rate_ars_per_usd: float = 1665.0     # tipo de cambio MEP ARS/USD para convertir el $1M ARS a dólares
+    allow_fractional_qty: bool = True       # permite fracciones de acciones/ETF en USD (ej. 0.2850 SPY)
     ticker_suffix: str = ""
     market_hours: MarketHours = Field(
         default_factory=lambda: MarketHours(
@@ -189,6 +191,15 @@ class SP500Cfg(BaseModel):
     )
 
 
+class PlazoFijoCfg(BaseModel):
+    name: str = "Plazo Fijo 30d · Banco Galicia"
+    bank: str = "Banco Galicia"
+    capital_ars: float = 1_000_000
+    tna: float = 0.1825          # 18.25% TNA vigente canales digitales Banco Galicia (30 días)
+    term_days: int = 30
+    auto_renew: bool = True
+
+
 class Settings(BaseModel):
     desk_name: str = "Cartera BYMA (Argentina)"
     strategy_mode: Literal["intraday", "long_term"] = "intraday"
@@ -198,6 +209,9 @@ class Settings(BaseModel):
     data_feed: Literal["simulator", "yfinance", "broker"] = "simulator"
     broker: Literal["paper", "iol", "primary"] = "paper"
     capital_ars: float = 1_000_000
+    capital_base_ars: float = 1_000_000
+    fx_rate_ars_per_usd: float = 1.0
+    allow_fractional_qty: bool = False
     tick_seconds: float = 2
     allow_short: bool = False
     market_hours: MarketHours = MarketHours()
@@ -208,14 +222,16 @@ class Settings(BaseModel):
     instrument_analyst: InstrumentAnalystCfg = InstrumentAnalystCfg()
     universe: List[Instrument] = Field(default_factory=list)
     sp500: SP500Cfg = Field(default_factory=SP500Cfg)
+    plazo_fijo: PlazoFijoCfg = Field(default_factory=PlazoFijoCfg)
 
     @property
     def live_allowed_by_env(self) -> bool:
         return os.getenv("ALLOW_LIVE_TRADING", "false").lower() == "true"
 
     def for_sp500(self) -> "Settings":
-        """Construye un Settings independiente dedicado exclusivamente a la cartera S&P 500 ($1M largo plazo)."""
+        """Construye un Settings independiente dedicado al S&P 500 ($1M ARS convertido a USD MEP)."""
         sp = self.sp500
+        cap_usd = round(sp.capital_ars / sp.fx_rate_ars_per_usd, 2)
         return Settings(
             desk_name=sp.name,
             strategy_mode=sp.strategy_mode,
@@ -224,7 +240,10 @@ class Settings(BaseModel):
             mode=self.mode,
             data_feed=self.data_feed,
             broker=self.broker,
-            capital_ars=sp.capital,
+            capital_ars=cap_usd,                 # capital operativo en moneda nativa del desk (USD)
+            capital_base_ars=sp.capital_ars,     # presupuesto original en ARS ($1.000.000)
+            fx_rate_ars_per_usd=sp.fx_rate_ars_per_usd,
+            allow_fractional_qty=sp.allow_fractional_qty,
             tick_seconds=self.tick_seconds,
             allow_short=self.allow_short,
             market_hours=sp.market_hours.model_copy(deep=True),
@@ -235,6 +254,7 @@ class Settings(BaseModel):
             instrument_analyst=self.instrument_analyst.model_copy(deep=True),
             universe=[i.model_copy(deep=True) for i in sp.universe],
             sp500=sp.model_copy(deep=True),
+            plazo_fijo=self.plazo_fijo.model_copy(deep=True),
         )
 
 
