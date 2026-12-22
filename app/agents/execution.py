@@ -80,17 +80,20 @@ class ExecutionAnalyst(Agent):
         if pos.r_multiple >= trailing_act:
             pos.stop = max(pos.stop, pos.max_favorable - r.trailing_atr_mult * pos.atr)
         if tighten:
-            # protección: stop a la mitad de la distancia o break-even si ya está en ganancia
-            pos.stop = max(pos.stop, quote.bid - 0.5 * (quote.bid - pos.initial_stop))
-            if quote.bid > breakeven:
-                pos.stop = max(pos.stop, breakeven)
+            # Solo protege posiciones QUE YA ESTÁN EN GANANCIA NETA sobre break-even;
+            # nunca estrangula una operación en pérdida ni por debajo de costos ida+vuelta.
+            if quote.bid >= breakeven * 1.002:
+                lock_stop = breakeven + 0.5 * (quote.bid - breakeven)
+                pos.stop = max(pos.stop, breakeven, lock_stop)
 
     def exit_reason(self, pos: Position, quote: Quote, minute: int) -> Optional[str]:
         if quote.bid <= pos.stop:
             return "TRAILING_STOP" if pos.stop > pos.initial_stop else "STOP_LOSS"
         if quote.bid >= pos.target:
             return "TAKE_PROFIT"
-        if minute - pos.opened_minute >= self.settings.risk.max_holding_minutes:
+        is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
+        max_hold = self.settings.risk.max_holding_minutes
+        if not is_long_term and max_hold > 0 and minute - pos.opened_minute >= max_hold:
             return "TIME_STOP"
         return None
 

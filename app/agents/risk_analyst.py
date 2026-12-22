@@ -28,10 +28,15 @@ class ShortTermRiskAnalyst(Agent):
 
     def __init__(self, settings, log_fn, static_risk: Dict[str, str]):
         super().__init__(settings, log_fn)
-        min_m, max_m = settings.risk.min_holding_minutes, settings.risk.max_holding_minutes
-        self.title = f"Analista de Riesgo ({min_m}-{max_m} min)"
-        self.mission = (f"Medir el riesgo de cada activo en ventana de {min_m} a {max_m} minutos, clasificarlo (LOW/MEDIUM/HIGH) "
-                        "y proponer sólo setups con ventaja estadística después de costos.")
+        if getattr(settings, "strategy_mode", "intraday") == "long_term":
+            self.title = "Analista de Oportunidades (Largo Plazo · Compra en Mínimos)"
+            self.mission = ("Buscar día a día puntas bajas y retrocesos a descuento en líderes del S&P 500 "
+                            "para comprar barato y retener días o semanas hasta capturar una gran diferencia de precio.")
+        else:
+            min_m, max_m = settings.risk.min_holding_minutes, settings.risk.max_holding_minutes
+            self.title = f"Analista de Riesgo ({min_m}-{max_m} min)"
+            self.mission = (f"Medir el riesgo de cada activo en ventana intradiaria de {min_m} a {max_m} minutos, "
+                            "clasificarlo (LOW/MEDIUM/HIGH) y proponer sólo setups que superen ampliamente los costos.")
         self.static_risk = {s: RiskLevel(r) for s, r in static_risk.items()}
         self.last_assessments: List[dict] = []
 
@@ -70,38 +75,78 @@ class ShortTermRiskAnalyst(Agent):
         risk_score = (_clamp(vol / 0.004, 0, 1) * 45 + _clamp(spread / r.max_spread_pct, 0, 1) * 20
                       + _clamp((vol_ratio - 1) / 1.5, 0, 1) * 20 + (15 if vol_z < -1 else 0))
 
-        conds = [
-            ("Tendencia EMA5 > EMA20", ef > es, 0.22),
-            ("Precio sobre VWAP", closes[-1] > vw, 0.18),
-            ("RSI en zona de impulso (52-70)", 52 <= rsi_v <= 70, 0.15),
-            ("Momentum 3m positivo", mom3 > 0, 0.15),
-            ("Volumen acompaña", vol_z > 0, 0.10),
-            ("Volatilidad estable", vol_ratio < 1.6, 0.10),
-            ("Spread aceptable", spread <= r.max_spread_pct, 0.10),
-        ]
-        confidence = sum(w for _, ok, w in conds if ok)
-        rationale = [("✔ " if ok else "✘ ") + label for label, ok, _ in conds]
-
-        signal: Optional[Signal] = None
+        is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
         entry = q.ask
-        stop = entry - r.stop_atr_mult * a
-        min_target_pct = getattr(r, "min_target_pct", 0.015)
-        min_target_dist = entry * min_target_pct
-        calc_target_dist = r.take_profit_rr * (entry - stop)
-        target_dist = max(min_target_dist, calc_target_dist)
-        target = entry + target_dist
-        target_pct = (target - entry) / entry
+        min_target_pct = getattr(r, "min_target_pct", 0.020)
         cost = self.settings.costs.round_trip
-        edge_vs_cost = target_pct / cost if cost else 99
-        # minutos esperados para alcanzar el objetivo (paseo aleatorio): (distancia/ATR)^2, acotado a la ventana
-        horizon = int(_clamp(round(((target - entry) / a) ** 2 / 2), r.min_holding_minutes, r.max_holding_minutes))
+        signal: Optional[Signal] = None
 
-        if confidence >= r.min_confidence and ef > es and mom3 > 0 and target_pct >= min_target_pct:
-            signal = Signal(symbol, Side.BUY, entry, stop, target, horizon, round(confidence, 3), level,
-                            round(risk_score, 1), a, spread, rationale,
-                            {"rsi": rsi_v, "vol_1m": vol, "vol_ratio": vol_ratio, "atr_pct": atr_pct,
-                             "vwap": vw, "stretch_atr": stretch, "mom3": mom3, "vol_z": vol_z,
-                             "last_bar_ret": rets[-1] if rets else 0.0})
+        if is_long_term:
+            # Estrategia LARGO PLAZO (S&P 500): buscar puntas bajas / retrocesos a descuento para acumular
+            highs_w = [b.high for b in bars[-90:]]
+            lows_w = [b.low for b in bars[-90:]]
+            hi_w, lo_w = max(highs_w), min(lows_w)
+            rng_w = max(hi_w - lo_w, 1e-9)
+            range_pos = (closes[-1] - lo_w) / rng_w          # 0.0 = mínimo del rango, 1.0 = máximo
+            pullback_pct = (hi_w - closes[-1]) / hi_w if hi_w else 0.0
+            rebound_ok = closes[-1] >= min(closes[-4:]) and closes[-1] >= bars[-1].open * 0.9985
+
+            conds = [
+                ("Cerca de punta baja del rango (≤ 38%)", range_pos <= 0.38, 0.26),
+                ("Precio a descuento respecto al VWAP", closes[-1] <= vw * 1.002, 0.20),
+                ("RSI en zona de sobreventa / valor (≤ 46)", rsi_v <= 46, 0.20),
+                ("Estabilización / piso en mínimo local", rebound_ok or mom3 > -0.001, 0.14),
+                ("Volatilidad controlada (sin pánico extremo)", vol_ratio < 2.2, 0.10),
+                ("Spread aceptable", spread <= r.max_spread_pct, 0.10),
+            ]
+            confidence = sum(w for _, ok, w in conds if ok)
+            rationale = [("✔ " if ok else "✘ ") + label for label, ok, _ in conds]
+
+            stop_dist = max(r.stop_atr_mult * a, entry * 0.020)
+            stop = entry - stop_dist
+            target_dist = max(entry * min_target_pct, r.take_profit_rr * stop_dist)
+            target = entry + target_dist
+            target_pct = (target - entry) / entry
+            edge_vs_cost = target_pct / cost if cost else 99
+            horizon = 0  # sin límite de tiempo: retiene días o semanas
+
+            if confidence >= r.min_confidence and range_pos <= 0.45 and closes[-1] <= vw * 1.005 and target_pct >= min_target_pct:
+                signal = Signal(symbol, Side.BUY, entry, stop, target, horizon, round(confidence, 3), level,
+                                round(risk_score, 1), a, spread, rationale,
+                                {"rsi": rsi_v, "vol_1m": vol, "vol_ratio": vol_ratio, "atr_pct": atr_pct,
+                                 "vwap": vw, "stretch_atr": stretch, "mom3": mom3, "vol_z": vol_z,
+                                 "range_pos": range_pos, "pullback_pct": pullback_pct,
+                                 "last_bar_ret": rets[-1] if rets else 0.0})
+            trend_label = "DIP_LOW" if range_pos <= 0.38 else ("UP" if ef > es else "DOWN")
+        else:
+            # Estrategia INTRADIARIA (BYMA): ventana 30-120 min con filtro estricto de tendencia y costos
+            conds = [
+                ("Tendencia EMA5 > EMA20", ef > es, 0.22),
+                ("Precio sobre VWAP", closes[-1] > vw, 0.18),
+                ("RSI en zona de impulso (52-70)", 52 <= rsi_v <= 70, 0.15),
+                ("Momentum 3m positivo", mom3 > 0, 0.15),
+                ("Volumen acompaña", vol_z > 0, 0.10),
+                ("Volatilidad estable", vol_ratio < 1.6, 0.10),
+                ("Spread aceptable", spread <= r.max_spread_pct, 0.10),
+            ]
+            confidence = sum(w for _, ok, w in conds if ok)
+            rationale = [("✔ " if ok else "✘ ") + label for label, ok, _ in conds]
+
+            stop_dist = max(r.stop_atr_mult * a, entry * 0.008)
+            stop = entry - stop_dist
+            target_dist = max(entry * min_target_pct, r.take_profit_rr * stop_dist)
+            target = entry + target_dist
+            target_pct = (target - entry) / entry
+            edge_vs_cost = target_pct / cost if cost else 99
+            horizon = int(_clamp(round(((target - entry) / a) ** 2 / 2), r.min_holding_minutes, r.max_holding_minutes or 120))
+
+            if confidence >= r.min_confidence and ef > es and mom3 > 0 and target_pct >= min_target_pct:
+                signal = Signal(symbol, Side.BUY, entry, stop, target, horizon, round(confidence, 3), level,
+                                round(risk_score, 1), a, spread, rationale,
+                                {"rsi": rsi_v, "vol_1m": vol, "vol_ratio": vol_ratio, "atr_pct": atr_pct,
+                                 "vwap": vw, "stretch_atr": stretch, "mom3": mom3, "vol_z": vol_z,
+                                 "last_bar_ret": rets[-1] if rets else 0.0})
+            trend_label = "UP" if ef > es else "DOWN"
 
         opportunity = confidence * min(3.0, edge_vs_cost) / (1 + risk_score / 50) if signal else 0.0
         assessment = {
@@ -109,7 +154,7 @@ class ShortTermRiskAnalyst(Agent):
             "risk_level": level.value, "static_risk": static.value, "dynamic_risk": dynamic.value,
             "risk_score": round(risk_score, 1), "vol_1m_pct": round(vol * 100, 3), "atr_pct": round(atr_pct * 100, 3),
             "spread_pct": round(spread * 100, 3), "rsi": round(rsi_v, 1), "vol_ratio": round(vol_ratio, 2),
-            "trend": "UP" if ef > es else "DOWN", "signal": signal.side.value if signal else "—",
+            "trend": trend_label, "signal": signal.side.value if signal else "—",
             "confidence": round(confidence, 2), "edge_vs_cost": round(edge_vs_cost, 2),
             "opportunity": round(opportunity, 3), "horizon_min": horizon,
         }

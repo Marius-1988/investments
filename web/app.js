@@ -213,24 +213,35 @@ function renderDesk(s) {
 
   // Risk
   const r = s.risk, g = r.gate || {}, L = r.limits;
-  const minHold = L.min_holding_minutes || 15;
-  const maxHold = L.max_holding_minutes || 60;
+  const isLongTerm = s.strategy_mode === "long_term" || L.max_holding_minutes === 0;
+  const minHold = L.min_holding_minutes || 30;
+  const maxHold = L.max_holding_minutes || 120;
   const titleEl = $("#assessments-title");
-  if (titleEl) titleEl.textContent = `Riesgo por activo · ${deskLabel} (ventana ${minHold}-${maxHold} min)`;
+  if (titleEl) {
+    titleEl.textContent = isLongTerm
+      ? `Oportunidades en mínimos · ${deskLabel} (Largo Plazo · retiene días/semanas)`
+      : `Riesgo por activo · ${deskLabel} (ventana intradiaria ${minHold}-${maxHold} min)`;
+  }
   const meter = (label, used, txt) => {
     const u = Math.max(0, Math.min(1, used || 0)); const color = u > .8 ? "var(--bad)" : u > .5 ? "var(--warn)" : "var(--ok)";
     return `<div class="meter"><div class="lbl"><span>${label}</span><span>${txt}</span></div><div class="bar"><div class="fill" style="width:${u * 100}%;background:${color}"></div></div></div>`;
   };
+  const maxDayTrades = L.max_trades_per_day || 6;
+  const tradesToday = r.trades_today ?? k.trades ?? 0;
   $("#risk-meters").innerHTML =
     meter("Límite de pérdida diaria", g.daily_loss_used, `${pct(Math.min(0, g.day_pnl_pct || 0))} / -${pct(L.daily_max_loss_pct)}`) +
     meter("Drawdown intradiario", g.drawdown_used, `${pct(g.drawdown_pct || 0)} / ${pct(L.max_drawdown_pct)}`) +
-    meter("Exposición", (k.exposure_pct || 0) / L.max_total_exposure_pct, `${pct(k.exposure_pct, 1)} / ${pct(L.max_total_exposure_pct, 0)}`) +
-    meter("Operaciones última hora", r.trades_last_hour / r.max_trades_per_hour, `${r.trades_last_hour} / ${r.max_trades_per_hour}`) +
-    meter("Pérdidas consecutivas", r.consecutive_losses / L.max_consecutive_losses, `${r.consecutive_losses} / ${L.max_consecutive_losses}`);
+    meter("Presupuesto comisiones hoy", g.daily_fees_used, `${money(g.daily_fees || 0)} / ${pct(L.max_daily_fees_pct || 0.004)}`) +
+    meter("Operaciones hoy / límite", tradesToday / maxDayTrades, `${tradesToday} / ${maxDayTrades} (hora: ${r.trades_last_hour}/${r.max_trades_per_hour})`) +
+    meter("Exposición", (k.exposure_pct || 0) / L.max_total_exposure_pct, `${pct(k.exposure_pct, 1)} / ${pct(L.max_total_exposure_pct, 0)}`);
   $("#risk-kv").innerHTML = [
-    ["Riesgo por operación", pct(L.risk_per_trade_pct)], ["Costo ida+vuelta", pct(L.round_trip_cost_pct)],
-    ["Objetivo diario (lock)", "+" + pct(L.daily_profit_lock_pct)], ["Ventana máx. por trade", L.max_holding_minutes + " min"],
-    ["Profit lock", g.profit_locked ? "ACTIVO" : "no"], ["Enfriamiento", r.cooldown_active ? "ACTIVO" : "no"],
+    ["Estrategia", isLongTerm ? "Largo Plazo (Compra en mínimos)" : `Intradiario (${minHold}-${maxHold} min)`],
+    ["Horizonte de tenencia", isLongTerm ? "Días / Semanas (sin cierre forzado)" : `Máx. ${maxHold} min (cierre diario)`],
+    ["Riesgo por operación", pct(L.risk_per_trade_pct)],
+    ["Costo ida+vuelta", pct(L.round_trip_cost_pct)],
+    ["Resguardo día positivo", isLongTerm ? "No aplica (largo plazo)" : (g.positive_day_protected ? `ACTIVO (piso +${pct(L.positive_day_floor_pct || 0.001)})` : `En espera (activa a +${pct(L.positive_day_protect_trigger_pct || 0.004)})`)],
+    ["Profit lock", g.profit_locked ? "ACTIVO" : "no"],
+    ["Enfriamiento", r.cooldown_active ? "ACTIVO" : "no"],
     ["Circuit breaker", r.halted_reason ? esc(r.halted_reason) : "OK"],
   ].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("");
 
@@ -262,13 +273,15 @@ function renderDesk(s) {
   // Assessments
   $("#assessments tbody").innerHTML = (s.assessments || []).map((a) => {
     const selToday = a.selected_today !== false;
+    const trCls = (a.trend === "UP" || a.trend === "DIP_LOW") ? "pos" : "neg";
+    const trTxt = a.trend === "DIP_LOW" ? "PUNTA BAJA" : a.trend;
     return `<tr class="${selToday ? "" : "row-excluded"}"><td><b>${a.symbol}</b></td>
       <td>${selToday ? '<span class="pos">✔</span>' : '<span class="muted">✘</span>'}</td>
       <td>${fmt(a.price)}</td>
       <td class="lvl ${a.risk_level}">${a.risk_level}</td><td>${fmt(a.risk_score, 0)}</td><td>${fmt(a.vol_1m_pct, 3)}</td>
       <td>${fmt(a.atr_pct, 3)}</td><td>${fmt(a.spread_pct, 3)}</td><td>${fmt(a.rsi, 0)}</td>
-      <td class="${a.trend === "UP" ? "pos" : "neg"}">${a.trend}</td><td>${a.signal}</td><td>${fmt(a.confidence)}</td>
-      <td class="${a.edge_vs_cost >= 3.5 ? "pos" : "neg"}">${fmt(a.edge_vs_cost)}x</td></tr>`;
+      <td class="${trCls}">${trTxt}</td><td>${a.signal}</td><td>${fmt(a.confidence)}</td>
+      <td class="${a.edge_vs_cost >= 5.0 ? "pos" : "neg"}">${fmt(a.edge_vs_cost)}x</td></tr>`;
   }).join("") || `<tr><td colspan="13" class="muted">Calentando indicadores…</td></tr>`;
 
   // Decisions

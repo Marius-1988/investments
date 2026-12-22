@@ -16,6 +16,7 @@ from ..models import Decision, OrderProposal, Position, Regime, Side, Trade
 from .base import Agent
 
 CONFIRM_SIZE = {Regime.CALM: 1.0, Regime.TRENDING_UP: 1.0, Regime.VOLATILE: 0.5}
+CONFIRM_SIZE_LONG_TERM = {Regime.CALM: 1.0, Regime.TRENDING_UP: 0.8, Regime.VOLATILE: 0.6, Regime.TRENDING_DOWN: 0.7}
 
 
 @dataclass
@@ -23,6 +24,7 @@ class DayStats:
     start_equity: float
     peak_equity: float
     realized: float = 0.0
+    daily_fees: float = 0.0
     trades: int = 0
     wins: int = 0
     gross_win: float = 0.0
@@ -32,6 +34,7 @@ class DayStats:
     trade_minutes: Deque[int] = field(default_factory=lambda: deque(maxlen=500))
     halted_reason: Optional[str] = None
     profit_locked: bool = False
+    positive_day_protected: bool = False
     symbol_cooldown: Dict[str, int] = field(default_factory=dict)   # símbolo -> minuto hasta el que no se re-entra
 
 
@@ -125,18 +128,31 @@ class ChiefMarketAnalyst(Agent):
             regime = Regime.UNCERTAIN
 
         score = max(-100.0, min(100.0, trend * 10000 * 0.5 + (breadth - 0.5) * 100 - max(0.0, vol_ratio - 1) * 30))
-        size_mult = CONFIRM_SIZE.get(regime, 0.0)
-        entries = size_mult > 0 and breadth >= m.min_breadth_for_longs
-        reason = {
-            Regime.CALM: "Mercado tranquilo: operar con tamaño normal",
-            Regime.TRENDING_UP: "Tendencia alcista amplia: favorable para largos",
-            Regime.TRENDING_DOWN: "Tendencia bajista amplia: sin largos (long-only)",
-            Regime.VOLATILE: "Volatilidad elevada: tamaño reducido al 50%",
-            Regime.CHAOTIC: "Comportamiento anómalo: se frena la operación",
-            Regime.UNCERTAIN: "Cambios difíciles de diagnosticar: se frenan entradas",
-        }[regime]
-        if size_mult > 0 and not entries:
-            reason += f" | amplitud baja ({breadth:.0%})"
+        is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
+        if is_long_term:
+            size_mult = CONFIRM_SIZE_LONG_TERM.get(regime, 0.0)
+            entries = size_mult > 0
+            reason = {
+                Regime.CALM: "Mercado tranquilo: acumulación selectiva en puntas bajas",
+                Regime.TRENDING_UP: "Tendencia alcista: compras selectivas en retrocesos",
+                Regime.TRENDING_DOWN: "Retroceso amplio: ventana de compra a descuento (largo plazo)",
+                Regime.VOLATILE: "Volatilidad elevada: acumulación gradual al 60%",
+                Regime.CHAOTIC: "Dislocación extrema: se pausan compras nuevas",
+                Regime.UNCERTAIN: "Régimen inestable: se pausan compras nuevas",
+            }[regime]
+        else:
+            size_mult = CONFIRM_SIZE.get(regime, 0.0)
+            entries = size_mult > 0 and breadth >= m.min_breadth_for_longs
+            reason = {
+                Regime.CALM: "Mercado tranquilo: operar con tamaño normal",
+                Regime.TRENDING_UP: "Tendencia alcista amplia: favorable para largos",
+                Regime.TRENDING_DOWN: "Tendencia bajista amplia: sin largos (long-only)",
+                Regime.VOLATILE: "Volatilidad elevada: tamaño reducido al 50%",
+                Regime.CHAOTIC: "Comportamiento anómalo: se frena la operación",
+                Regime.UNCERTAIN: "Cambios difíciles de diagnosticar: se frenan entradas",
+            }[regime]
+            if size_mult > 0 and not entries:
+                reason += f" | amplitud baja ({breadth:.0%})"
 
         prev = self.mood.get("regime")
         self.mood = {"regime": regime.value, "score": round(score, 1), "entries_allowed": entries,
@@ -156,6 +172,7 @@ class ChiefMarketAnalyst(Agent):
         day_pnl = equity - d.start_equity
         day_pnl_pct = day_pnl / d.start_equity if d.start_equity else 0
         dd_pct = (d.peak_equity - equity) / d.peak_equity if d.peak_equity else 0
+        is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
         halt, flatten, reasons = False, False, []
         if day_pnl_pct <= -r.daily_max_loss_pct:
             halt = flatten = True
@@ -166,8 +183,26 @@ class ChiefMarketAnalyst(Agent):
         if day_pnl_pct >= r.daily_profit_lock_pct and not d.profit_locked:
             d.profit_locked = True
             self.log(f"Objetivo diario alcanzado (+{day_pnl_pct:.2%}). Se bloquean entradas y se protege la ganancia.", "success")
+        # Resguardo de día positivo (intradiario): si superamos +0.40% neto, protegemos piso +0.10%
+        trig = getattr(r, "positive_day_protect_trigger_pct", 0.004)
+        floor = getattr(r, "positive_day_floor_pct", 0.001)
+        if not is_long_term and day_pnl_pct >= trig and not d.positive_day_protected:
+            d.positive_day_protected = True
+            self.log(f"Resguardo de día positivo ACTIVO (+{day_pnl_pct:.2%}): se asegura piso mínimo +{floor:.2%} para cerrar el día en verde.", "success")
+        if not is_long_term and d.positive_day_protected and not d.profit_locked and day_pnl_pct <= floor:
+            d.profit_locked = True
+            flatten = True
+            reasons.append(f"Piso de día positivo (+{floor:.2%}) alcanzado: se cierran posiciones y se asegura jornada positiva")
+            self.log(f"Piso positivo (+{floor:.2%}) activado: se aseguran ganancias y se bloquean nuevas entradas por hoy.", "success")
+
+        max_fees = getattr(r, "max_daily_fees_pct", 0.004)
+        daily_fees_pct = (d.daily_fees / d.start_equity) if d.start_equity else 0.0
         return {"halt": halt, "flatten": flatten, "reasons": reasons, "day_pnl": day_pnl, "day_pnl_pct": day_pnl_pct,
                 "drawdown_pct": dd_pct, "profit_locked": d.profit_locked,
+                "positive_day_protected": d.positive_day_protected,
+                "daily_fees": round(d.daily_fees, 2),
+                "daily_fees_pct": daily_fees_pct,
+                "daily_fees_used": min(1.0, max(0.0, daily_fees_pct / max(max_fees, 1e-6))),
                 "daily_loss_used": min(1.0, max(0.0, -day_pnl_pct / r.daily_max_loss_pct)),
                 "drawdown_used": min(1.0, dd_pct / r.max_drawdown_pct)}
 
@@ -176,6 +211,7 @@ class ChiefMarketAnalyst(Agent):
                  equity: float, exposure: float, entries_enabled: bool,
                  open_positions: Optional[List[Position]] = None) -> Decision:
         r, s = self.settings.risk, p.signal
+        is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
         fails: List[str] = []
         if not entries_enabled:
             fails.append("Sistema sin entradas habilitadas (pausa/stop)")
@@ -184,14 +220,21 @@ class ChiefMarketAnalyst(Agent):
         if gate["halt"] or self.day.halted_reason:
             fails.append("Circuit breaker activo")
         if gate["profit_locked"]:
-            fails.append("Ganancia diaria bloqueada (profit lock)")
+            fails.append("Ganancia diaria bloqueada (profit lock / resguardo positivo)")
         if minute < self.day.cooldown_until_minute:
             fails.append(f"Enfriamiento tras {r.max_consecutive_losses} pérdidas seguidas")
         if minute < self.day.symbol_cooldown.get(s.symbol, -1):
             fails.append(f"{s.symbol} en enfriamiento tras pérdida (evita 'revancha')")
+        max_day_trades = getattr(r, "max_trades_per_day", 6)
+        if self.day.trades >= max_day_trades:
+            fails.append(f"Límite de {max_day_trades} operaciones/día alcanzado (resguardo contra costos)")
         recent = [t for t in self.day.trade_minutes if minute - t < 60]
         if len(recent) >= r.max_trades_per_hour:
             fails.append(f"Límite de {r.max_trades_per_hour} operaciones/hora (evita sobre-operar)")
+        # Presupuesto máximo de comisiones diarias (evita que los fees superen a las ganancias)
+        max_fees_abs = getattr(r, "max_daily_fees_pct", 0.004) * self.day.start_equity
+        if self.day.daily_fees + p.est_round_trip_cost > max_fees_abs:
+            fails.append(f"Presupuesto diario de costos alcanzado (${self.day.daily_fees:,.0f} + ${p.est_round_trip_cost:,.0f} > ${max_fees_abs:,.0f})")
         # Filtro de correlación sectorial (máx 1 posición simultánea por sector)
         sym_sec = self.symbol_sectors.get(s.symbol, "GENERAL")
         if open_positions and sym_sec != "GENERAL":
@@ -207,7 +250,7 @@ class ChiefMarketAnalyst(Agent):
             fails.append(f"Confianza {s.confidence:.2f} < {r.min_confidence:.2f}")
         if s.reward_risk < r.min_reward_risk:
             fails.append(f"Beneficio/riesgo {s.reward_risk:.2f} < {r.min_reward_risk}")
-        min_target = getattr(r, "min_target_pct", 0.015)
+        min_target = getattr(r, "min_target_pct", 0.020)
         if s.target_pct < min_target:
             fails.append(f"Objetivo {s.target_pct:.2%} < {min_target:.2%} mínimo requerido")
         cost = self.settings.costs.round_trip
@@ -216,9 +259,9 @@ class ChiefMarketAnalyst(Agent):
         if s.spread_pct > r.max_spread_pct:
             fails.append(f"Spread {s.spread_pct:.2%} > {r.max_spread_pct:.2%}")
         stretch = s.features.get("stretch_atr", 0)
-        if stretch > 2.5:
+        if not is_long_term and stretch > 2.5:
             fails.append(f"Precio sobreextendido ({stretch:.1f} ATR sobre VWAP): no se persigue la puja")
-        if abs(s.features.get("last_bar_ret", 0)) > 2.5 * s.features.get("atr_pct", 1):
+        if not is_long_term and abs(s.features.get("last_bar_ret", 0)) > 2.5 * s.features.get("atr_pct", 1):
             fails.append("Vela de 1m anómala: posible spike, se espera confirmación")
         if exposure + p.notional > r.max_total_exposure_pct * equity:
             fails.append(f"Exposición total superaría {r.max_total_exposure_pct:.0%} del capital")
@@ -228,36 +271,63 @@ class ChiefMarketAnalyst(Agent):
 
         qty = p.quantity
         mult = self.mood.get("size_multiplier", 1.0)
+        if not is_long_term and self.day.positive_day_protected:
+            mult *= 0.5
         if mult < 1.0:
             qty = math.floor(qty * mult)
             if qty < 1:
-                return Decision(p.id, s.symbol, False, self.name, ["Tamaño reducido por volatilidad < 1 unidad"])
+                return Decision(p.id, s.symbol, False, self.name, ["Tamaño reducido por volatilidad/resguardo < 1 unidad"])
+
+        # Si el día ya está en resguardo positivo, dimensionar para que un Stop Loss NO borre el piso verde
+        if not is_long_term and self.day.positive_day_protected:
+            floor = getattr(r, "positive_day_floor_pct", 0.001)
+            cushion = equity - self.day.start_equity * (1 + floor)
+            unit_loss = (s.entry - s.stop) + s.entry * cost
+            if unit_loss > 0:
+                max_qty_safe = math.floor(max(0.0, cushion) / unit_loss)
+                if max_qty_safe < 1:
+                    return Decision(p.id, s.symbol, False, self.name,
+                                    [f"Resguardo de día positivo: el riesgo excede el colchón protegido (+{floor:.2%})"])
+                qty = min(qty, max_qty_safe)
+
         ok = [f"✔ {s.symbol} x{qty} @ {s.entry:,.2f} | SL {s.stop:,.2f} ({(s.stop / s.entry - 1):.2%}) | "
               f"TP {s.target:,.2f} (+{s.target_pct:.2%}) | B/R {s.reward_risk:.1f} | conf {s.confidence:.2f} | "
               f"cartera {p.sleeve} | régimen {self.mood.get('regime')}"]
         if qty != p.quantity:
-            ok.append(f"Tamaño ajustado {p.quantity}→{qty} (x{mult}) por régimen")
+            ok.append(f"Tamaño ajustado {p.quantity}→{qty} por régimen/resguardo")
         return Decision(p.id, s.symbol, True, self.name, ok, adjusted_quantity=qty)
 
     # ------------------------------------------------------------------ supervisión continua
     def supervise(self, session: SessionStatus, gate: dict) -> List[dict]:
+        is_long_term = getattr(self.settings, "strategy_mode", "intraday") == "long_term"
         actions = []
         if gate["halt"] and not self.day.halted_reason:
             self.day.halted_reason = "; ".join(gate["reasons"])
             actions.append({"action": "HALT", "reason": self.day.halted_reason})
-        if session.must_flatten:
+        elif gate.get("flatten"):
+            actions.append({"action": "FLATTEN_ALL", "reason": "; ".join(gate.get("reasons", ["Resguardo de capital"]))})
+        if not is_long_term and session.must_flatten:
             actions.append({"action": "FLATTEN_ALL", "reason": session.reason})
         regime = self.mood.get("regime")
-        if regime == Regime.CHAOTIC.value:
-            actions.append({"action": "FLATTEN_ALL", "reason": "Régimen CAÓTICO: " + "; ".join(self.mood.get("anomalies", []))})
+        index_z = self.mood.get("index_z") or 0.0
+        spread_ratio = self.mood.get("spread_ratio") or 1.0
+        # En largo plazo NUNCA liquidar por ruido de 1 minuto; en intradiario solo liquidar en desplome bajista o retiro extremo de liquidez
+        if not is_long_term and regime == Regime.CHAOTIC.value:
+            severe_drop = index_z <= -self.settings.mood.chaotic_index_z
+            liquidity_crash = spread_ratio > self.settings.mood.spread_widening_ratio * 1.5
+            if severe_drop or liquidity_crash:
+                actions.append({"action": "FLATTEN_ALL", "reason": "Régimen CAÓTICO bajista: " + "; ".join(self.mood.get("anomalies", []))})
+            else:
+                actions.append({"action": "TIGHTEN_STOPS", "reason": "Volatilidad elevada (protege ganancias sobre break-even)"})
         elif regime in (Regime.UNCERTAIN.value, Regime.TRENDING_DOWN.value) or gate["profit_locked"]:
-            actions.append({"action": "TIGHTEN_STOPS", "reason": f"Proteger posiciones ({regime})"})
+            actions.append({"action": "TIGHTEN_STOPS", "reason": f"Proteger ganancias ({regime})"})
         return actions
 
     def on_trade_closed(self, trade: Trade, minute: int) -> None:
         d, r = self.day, self.settings.risk
         d.trades += 1
         d.realized += trade.net_pnl
+        d.daily_fees += trade.fees
         d.trade_minutes.append(minute)
         if trade.net_pnl > 0:
             d.wins += 1

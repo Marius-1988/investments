@@ -117,16 +117,25 @@ def test_execution_trailing_and_breakeven():
                    last_price=1000.0, max_favorable=1000.0)
 
     # precio sube a 1025 (+1.0R): stop se mueve a breakeven (+15% sobre costos round-trip)
-    # pero trailing stop NO debe activarse aún porque trailing_activation_r = 1.5
+    # pero trailing stop NO debe activarse aún porque trailing_activation_r = 1.6
     q1 = Quote(symbol="GGAL", bid=1025.0, ask=1026.0, last=1025.0, volume=100, ts=1000.0)
     exec_analyst.update_position(pos, q1)
     expected_breakeven = 1000.0 * (1 + S.costs.round_trip * 1.15)
     assert pos.stop == pytest.approx(expected_breakeven)
 
-    # precio sube a 1040 (+1.6R >= 1.5R): se activa el trailing stop: max_favorable - 2.0 * atr = 1040 - 20 = 1020
-    q2 = Quote(symbol="GGAL", bid=1040.0, ask=1041.0, last=1040.0, volume=100, ts=1010.0)
+    # precio sube a 1045 (+1.8R >= 1.6R): se activa trailing stop: max_favorable - trailing_atr_mult * atr
+    q2 = Quote(symbol="GGAL", bid=1045.0, ask=1046.0, last=1045.0, volume=100, ts=1010.0)
     exec_analyst.update_position(pos, q2)
-    assert pos.stop == pytest.approx(1020.0)
+    assert pos.stop == pytest.approx(1045.0 - S.risk.trailing_atr_mult * 10.0)
+
+    # tighten=True NUNCA debe subir el stop cuando la posición está en pérdida o debajo de breakeven
+    pos_loss = Position(symbol="GGAL", side=Side.BUY, quantity=10, entry_price=1000.0,
+                        stop=970.0, target=1060.0, initial_stop=970.0, sleeve="conservative",
+                        risk_level=RiskLevel.MEDIUM, atr=10.0, opened_minute=10, entry_fees=10.0,
+                        last_price=995.0, max_favorable=1000.0)
+    q_dip = Quote(symbol="GGAL", bid=995.0, ask=996.0, last=995.0, volume=100, ts=1020.0)
+    exec_analyst.update_position(pos_loss, q_dip, tighten=True)
+    assert pos_loss.stop == pytest.approx(970.0)
 
 
 # ---------------------------------------------------------------- integración (simulador)
@@ -217,3 +226,48 @@ def test_sp500_separate_portfolio_budget_and_execution():
     assert len(snap["instrument_analysis"]["bibliography"]) == 15
     assert snap["kpis"]["equity"] > 0
     assert snap["kpis"]["exposure_pct"] <= sp_settings.risk.max_total_exposure_pct + 1e-6
+
+
+def test_chief_positive_day_protection_and_fee_budget():
+    c = _chief_ready()
+    # Sube +0.45% => activa resguardo de día positivo
+    g1 = c.risk_gate(S.capital_ars * 1.0045)
+    assert g1["positive_day_protected"] is True
+    assert g1["profit_locked"] is False
+    # Retrocede al piso protegido (+0.08% <= +0.10%) => cierra posiciones y asegura jornada en verde
+    g2 = c.risk_gate(S.capital_ars * 1.0008)
+    assert g2["profit_locked"] is True
+    assert g2["flatten"] is True
+
+    # Presupuesto diario de comisiones: si ya superó el tope, rechaza nuevas entradas
+    c2 = _chief_ready()
+    c2.day.daily_fees = S.capital_ars * S.risk.max_daily_fees_pct
+    p = OrderProposal(sig(atr=5.0), "conservative", 10, 10000, 50)
+    d = _validate(c2, p)
+    assert not d.approved
+    assert any("Presupuesto diario de costos" in r for r in d.reasons)
+
+
+def test_sp500_long_term_no_time_stop_and_no_eod_flatten():
+    from app.brokers.paper import PaperBroker
+    from app.agents.execution import ExecutionAnalyst
+
+    sp_settings = S.for_sp500()
+    assert sp_settings.strategy_mode == "long_term"
+    assert sp_settings.risk.max_holding_minutes == 0
+    assert sp_settings.market_hours.flatten_before_close_min == 0
+
+    # El calendario NO fuerza cierre al final del día en largo plazo
+    cal = MarketCalendar(sp_settings.market_hours)
+    us_tz = ZoneInfo("America/New_York")
+    assert cal.status(datetime(2026, 10, 14, 15, 55, tzinfo=us_tz)).must_flatten is False
+    assert cal.status(datetime(2026, 10, 14, 17, 0, tzinfo=us_tz)).must_flatten is False
+
+    # ExecutionAnalyst NO dispara TIME_STOP aunque pasen semanas (30.000 min)
+    exec_sp = ExecutionAnalyst(sp_settings, noop, PaperBroker(sp_settings.costs, sp_settings.capital_ars))
+    pos = Position(symbol="SPY", side=Side.BUY, quantity=10, entry_price=580.0,
+                   stop=550.0, target=630.0, initial_stop=550.0, sleeve="conservative",
+                   risk_level=RiskLevel.LOW, atr=5.0, opened_minute=10, entry_fees=4.0,
+                   last_price=590.0, max_favorable=595.0)
+    q = Quote(symbol="SPY", bid=590.0, ask=590.5, last=590.0, volume=1000, ts=2000.0)
+    assert exec_sp.exit_reason(pos, q, minute=30_000) is None

@@ -36,28 +36,32 @@ class Portfolios(BaseModel):
 
 
 class RiskCfg(BaseModel):
-    risk_per_trade_pct: float = 0.005
+    risk_per_trade_pct: float = 0.0035
     max_position_pct_of_sleeve: float = 0.25
-    stop_atr_mult: float = 2.5
-    take_profit_rr: float = 2.0
-    trailing_atr_mult: float = 2.0
+    stop_atr_mult: float = 3.0
+    take_profit_rr: float = 2.5
+    trailing_atr_mult: float = 2.2
     breakeven_at_r: float = 1.0
-    trailing_activation_r: float = 1.5
-    min_target_pct: float = 0.015
-    max_holding_minutes: int = 60
-    min_holding_minutes: int = 15
-    daily_max_loss_pct: float = 0.015
-    daily_profit_lock_pct: float = 0.03
-    max_drawdown_pct: float = 0.03
-    max_consecutive_losses: int = 3
-    cooldown_minutes_after_losses: int = 15
-    symbol_cooldown_minutes: int = 10
-    max_trades_per_hour: int = 3
-    min_reward_cost_ratio: float = 3.5
-    min_reward_risk: float = 1.5
+    trailing_activation_r: float = 1.6
+    min_target_pct: float = 0.020
+    max_holding_minutes: int = 120     # 0 = sin límite de tiempo (largo plazo)
+    min_holding_minutes: int = 30
+    daily_max_loss_pct: float = 0.010
+    daily_profit_lock_pct: float = 0.025
+    positive_day_protect_trigger_pct: float = 0.004   # al ganar +0.40% neto en el día, activa piso positivo
+    positive_day_floor_pct: float = 0.001             # piso mínimo protegido (+0.10%): intenta cerrar siempre en verde
+    max_daily_fees_pct: float = 0.004                 # tope de comisiones diarias (0.40% del capital)
+    max_trades_per_day: int = 6                       # tope diario de operaciones (evita desgaste por fees)
+    max_drawdown_pct: float = 0.025
+    max_consecutive_losses: int = 2
+    cooldown_minutes_after_losses: int = 20
+    symbol_cooldown_minutes: int = 20
+    max_trades_per_hour: int = 2
+    min_reward_cost_ratio: float = 5.0
+    min_reward_risk: float = 2.0
     max_spread_pct: float = 0.006
     max_slippage_pct: float = 0.002
-    min_confidence: float = 0.70
+    min_confidence: float = 0.72
     max_total_exposure_pct: float = 0.85
 
 
@@ -106,7 +110,8 @@ class Instrument(BaseModel):
 
 
 class SP500Cfg(BaseModel):
-    name: str = "Cartera S&P 500"
+    name: str = "Cartera S&P 500 (Largo Plazo)"
+    strategy_mode: Literal["intraday", "long_term"] = "long_term"
     currency: str = "USD"
     capital: float = 1_000_000
     ticker_suffix: str = ""
@@ -115,17 +120,48 @@ class SP500Cfg(BaseModel):
             timezone="America/New_York",
             open="09:30",
             close="16:00",
-            no_entry_after_open_min=30,
-            no_entry_before_close_min=30,
-            flatten_before_close_min=10,
+            no_entry_after_open_min=15,
+            no_entry_before_close_min=10,
+            flatten_before_close_min=0,
             auto_start=True,
             ignore_schedule_in_simulation=True,
         )
     )
     portfolios: Portfolios = Field(
         default_factory=lambda: Portfolios(
-            conservative=SleeveCfg(weight=0.8, allowed_risk=["LOW", "MEDIUM"], max_open_positions=2),
-            aggressive=SleeveCfg(weight=0.2, allowed_risk=["HIGH"], max_open_positions=1),
+            conservative=SleeveCfg(weight=0.8, allowed_risk=["LOW", "MEDIUM"], max_open_positions=5),
+            aggressive=SleeveCfg(weight=0.2, allowed_risk=["HIGH"], max_open_positions=2),
+        )
+    )
+    risk: RiskCfg = Field(
+        default_factory=lambda: RiskCfg(
+            risk_per_trade_pct=0.010,
+            max_position_pct_of_sleeve=0.25,
+            stop_atr_mult=5.0,
+            take_profit_rr=3.0,
+            trailing_atr_mult=3.5,
+            breakeven_at_r=1.2,
+            trailing_activation_r=2.0,
+            min_target_pct=0.060,
+            max_holding_minutes=0,          # 0 = sin salida por tiempo (retiene días/semanas)
+            min_holding_minutes=1440,       # horizonte mínimo referencial: 1+ día
+            daily_max_loss_pct=0.030,
+            daily_profit_lock_pct=0.100,
+            positive_day_protect_trigger_pct=0.030,
+            positive_day_floor_pct=0.010,
+            max_daily_fees_pct=0.003,
+            max_trades_per_day=4,
+            max_drawdown_pct=0.060,
+            max_consecutive_losses=3,
+            cooldown_minutes_after_losses=30,
+            symbol_cooldown_minutes=60,
+            max_trades_per_hour=2,
+            min_reward_cost_ratio=15.0,
+            min_reward_risk=2.5,
+            max_spread_pct=0.006,
+            max_slippage_pct=0.003,
+            min_confidence=0.65,
+            max_total_exposure_pct=0.90,
         )
     )
     costs: CostsCfg = Field(
@@ -155,6 +191,7 @@ class SP500Cfg(BaseModel):
 
 class Settings(BaseModel):
     desk_name: str = "Cartera BYMA (Argentina)"
+    strategy_mode: Literal["intraday", "long_term"] = "intraday"
     currency: str = "ARS"
     ticker_suffix: str = ".BA"
     mode: Literal["paper", "live"] = "paper"
@@ -177,10 +214,11 @@ class Settings(BaseModel):
         return os.getenv("ALLOW_LIVE_TRADING", "false").lower() == "true"
 
     def for_sp500(self) -> "Settings":
-        """Construye un Settings independiente dedicado exclusivamente a la cartera S&P 500 ($1M)."""
+        """Construye un Settings independiente dedicado exclusivamente a la cartera S&P 500 ($1M largo plazo)."""
         sp = self.sp500
         return Settings(
             desk_name=sp.name,
+            strategy_mode=sp.strategy_mode,
             currency=sp.currency,
             ticker_suffix=sp.ticker_suffix,
             mode=self.mode,
@@ -191,7 +229,7 @@ class Settings(BaseModel):
             allow_short=self.allow_short,
             market_hours=sp.market_hours.model_copy(deep=True),
             portfolios=sp.portfolios.model_copy(deep=True),
-            risk=self.risk.model_copy(deep=True),
+            risk=sp.risk.model_copy(deep=True),
             costs=sp.costs.model_copy(deep=True),
             mood=self.mood.model_copy(deep=True),
             instrument_analyst=self.instrument_analyst.model_copy(deep=True),

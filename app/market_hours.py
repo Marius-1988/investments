@@ -89,11 +89,13 @@ class MarketCalendar:
         if now < opens:
             return SessionStatus(True, False, "PRE_MARKET", False, False, now, opens, closes, "Pre-apertura")
         if now >= closes:
-            return SessionStatus(True, False, "CLOSED", False, True, now, self.next_open(now), None, "Mercado cerrado")
+            must_flat = self.cfg.flatten_before_close_min > 0
+            return SessionStatus(True, False, "CLOSED", False, must_flat, now, self.next_open(now), None,
+                                 "Mercado cerrado" if must_flat else "Mercado cerrado (posiciones retenidas overnight)")
 
         mins_from_open = (now - opens).total_seconds() / 60
         mins_to_close = (closes - now).total_seconds() / 60
-        if mins_to_close <= self.cfg.flatten_before_close_min:
+        if self.cfg.flatten_before_close_min > 0 and mins_to_close <= self.cfg.flatten_before_close_min:
             return SessionStatus(True, True, "FLATTEN", False, True, now, opens, closes,
                                  f"Faltan {mins_to_close:.0f} min para el cierre: se cierran posiciones")
         if mins_to_close <= self.cfg.no_entry_before_close_min:

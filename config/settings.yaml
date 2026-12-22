@@ -40,28 +40,32 @@ portfolios:
     max_open_positions: 1
 
 risk:
-  risk_per_trade_pct: 0.005       # máx. 0.5% del capital de la cartera arriesgado por operación
+  risk_per_trade_pct: 0.0035      # máx. 0.35% del capital arriesgado por operación (resguardo de capital)
   max_position_pct_of_sleeve: 0.25
-  stop_atr_mult: 2.5              # stop loss = entrada - 2.5 * ATR (mayor holgura para ruido de mercado)
-  take_profit_rr: 2.0             # take profit = 2 x riesgo (relación beneficio/riesgo 2:1)
-  trailing_atr_mult: 2.0          # trailing stop con holgura de 2.0 ATR
-  breakeven_at_r: 1.0             # al ganar 1R el stop pasa a precio de entrada + costos
-  trailing_activation_r: 1.5      # trailing stop solo se activa tras alcanzar +1.5R de ganancia
-  min_target_pct: 0.015           # objetivo mínimo de beneficio bruto del 1.5%
-  max_holding_minutes: 60          # ventana 15-60 minutos: salida por tiempo
-  min_holding_minutes: 15
-  daily_max_loss_pct: 0.015       # circuit breaker: -1.5% del capital en el día => cierra todo y frena
-  daily_profit_lock_pct: 0.03     # +3% en el día => deja de abrir (protege ganancia)
-  max_drawdown_pct: 0.03          # caída desde el máximo intradiario de equity
-  max_consecutive_losses: 3
-  cooldown_minutes_after_losses: 15
-  symbol_cooldown_minutes: 10     # tras perder en un activo, no re-entrar en 10 min (anti-revancha)
-  max_trades_per_hour: 3          # máx 3 operaciones por hora (freno estricto a sobre-operar)
-  min_reward_cost_ratio: 3.5      # el objetivo bruto debe ser >= 3.5x los costos ida+vuelta
-  min_reward_risk: 1.5
+  stop_atr_mult: 3.0              # stop loss = entrada - 3.0 * ATR (evita sacudidas de 2-9 min)
+  take_profit_rr: 2.5             # take profit = 2.5 x riesgo (1 ganadora cubre >2 perdedoras + costos)
+  trailing_atr_mult: 2.2          # trailing stop con holgura de 2.2 ATR
+  breakeven_at_r: 1.0             # al ganar 1R el stop pasa a precio de entrada + costos * 1.15
+  trailing_activation_r: 1.6      # trailing stop solo se activa tras alcanzar +1.6R de ganancia neta
+  min_target_pct: 0.020           # objetivo mínimo bruto de 2.0% (~5.8x los costos ida+vuelta)
+  max_holding_minutes: 120        # ventana intradiaria óptima: 30-120 minutos (evita desgaste por fees)
+  min_holding_minutes: 30
+  daily_max_loss_pct: 0.010       # circuit breaker más estricto: -1.0% en el día => cierra todo y frena
+  daily_profit_lock_pct: 0.025    # +2.5% en el día => bloquea nuevas entradas y asegura ganancia
+  positive_day_protect_trigger_pct: 0.004  # desde +0.40% neto activa modo resguardo de día positivo
+  positive_day_floor_pct: 0.001   # piso positivo protegido (+0.10%): intenta cerrar el día en verde
+  max_daily_fees_pct: 0.004       # presupuesto máximo diario en comisiones (0.40% del capital)
+  max_trades_per_day: 6           # máx 6 operaciones por día (prioriza calidad sobre cantidad)
+  max_drawdown_pct: 0.025         # caída máxima desde el pico intradiario de equity
+  max_consecutive_losses: 2
+  cooldown_minutes_after_losses: 20
+  symbol_cooldown_minutes: 20     # tras perder en un activo, no re-entrar en 20 min (anti-revancha)
+  max_trades_per_hour: 2          # máx 2 operaciones por hora
+  min_reward_cost_ratio: 5.0      # el objetivo bruto debe ser >= 5.0x los costos ida+vuelta
+  min_reward_risk: 2.0
   max_spread_pct: 0.006
   max_slippage_pct: 0.002
-  min_confidence: 0.70
+  min_confidence: 0.72
   max_total_exposure_pct: 0.85    # nunca más del 85% del capital invertido a la vez
 
 costs:
@@ -103,10 +107,12 @@ universe:
   - {symbol: CRES,  sector: AGRO_INMOB,  asset_class: EQUITY, static_risk: HIGH,   sim_price: 1500,  sim_vol: 0.0034, moat_score: 66, valuation_score: 70}
 
 # =====================================================================
-#  Cartera S&P 500 (presupuesto separado de $1.000.000)
+#  Cartera S&P 500 – LARGO PLAZO (Compra en mínimos · retiene días/semanas)
+#  Presupuesto separado de $1.000.000
 # =====================================================================
 sp500:
-  name: "Cartera S&P 500"
+  name: "Cartera S&P 500 (Largo Plazo)"
+  strategy_mode: "long_term"      # NO intradiario: compra en puntas bajas y retiene días/semanas
   currency: "USD"
   capital: 1000000
   ticker_suffix: ""
@@ -114,20 +120,48 @@ sp500:
     timezone: America/New_York
     open: "09:30"
     close: "16:00"
-    no_entry_after_open_min: 30
-    no_entry_before_close_min: 30
-    flatten_before_close_min: 10
+    no_entry_after_open_min: 15
+    no_entry_before_close_min: 10
+    flatten_before_close_min: 0   # 0 = NO liquida al cierre (retiene posiciones overnight/semanas)
     auto_start: true
     ignore_schedule_in_simulation: true
   portfolios:
     conservative:
       weight: 0.80
       allowed_risk: [LOW, MEDIUM]
-      max_open_positions: 2
+      max_open_positions: 5       # acumulación diversificada de líderes S&P 500
     aggressive:
       weight: 0.20
       allowed_risk: [HIGH]
-      max_open_positions: 1
+      max_open_positions: 2
+  risk:
+    risk_per_trade_pct: 0.010
+    max_position_pct_of_sleeve: 0.25
+    stop_atr_mult: 5.0            # stop estructural amplio para no salir por ruido diario
+    take_profit_rr: 3.0           # busca gran diferencia de precios (3:1)
+    trailing_atr_mult: 3.5        # trailing amplio para dejar madurar tendencias semanales
+    breakeven_at_r: 1.2
+    trailing_activation_r: 2.0
+    min_target_pct: 0.060         # objetivo mínimo bruto del +6.0% antes de vender
+    max_holding_minutes: 0        # 0 = SIN límite de tiempo (retiene días o semanas)
+    min_holding_minutes: 1440     # horizonte referencial mínimo: 1+ día
+    daily_max_loss_pct: 0.030
+    daily_profit_lock_pct: 0.100
+    positive_day_protect_trigger_pct: 0.030
+    positive_day_floor_pct: 0.010
+    max_daily_fees_pct: 0.003
+    max_trades_per_day: 4         # compra selectiva día a día en oportunidades de baja
+    max_drawdown_pct: 0.060
+    max_consecutive_losses: 3
+    cooldown_minutes_after_losses: 30
+    symbol_cooldown_minutes: 60
+    max_trades_per_hour: 2
+    min_reward_cost_ratio: 15.0   # objetivo >= 15x los costos ida+vuelta
+    min_reward_risk: 2.5
+    max_spread_pct: 0.006
+    max_slippage_pct: 0.003
+    min_confidence: 0.65
+    max_total_exposure_pct: 0.90
   costs:
     commission_pct_per_side: 0.0005
     vat_on_commission: 0.0
